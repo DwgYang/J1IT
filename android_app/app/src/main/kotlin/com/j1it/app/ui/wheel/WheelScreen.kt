@@ -1,0 +1,1113 @@
+package com.j1it.app.ui.wheel
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.j1it.app.data.GoogleSheetClient
+import com.j1it.app.rust.Place
+import com.j1it.app.rust.PlaceCategory
+import com.j1it.app.rust.WheelCandidate
+import com.j1it.app.sync.SignedInUser
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlin.random.Random
+
+private enum class ReactionType {
+  CELEBRATE,
+  DISAPPOINTED,
+}
+
+private val WheelSliceColors = listOf(
+  PixelPalette.Coral,
+  PixelPalette.Orange,
+  PixelPalette.Teal,
+  PixelPalette.Blue,
+  PixelPalette.Purple,
+  PixelPalette.Gold,
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WheelScreen(
+  sharedLink: String? = null,
+  onSharedLinkConsumed: () -> Unit = {},
+  modifier: Modifier = Modifier,
+  viewModel: WheelViewModel = viewModel(),
+) {
+  val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val context = LocalContext.current
+
+  var showSheetDialog by remember { mutableStateOf(false) }
+  var showPlacesSheet by remember { mutableStateOf(false) }
+  var showAccountDialog by remember { mutableStateOf(false) }
+  var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
+  var localAlert by remember { mutableStateOf<String?>(null) }
+  var activeReaction by remember { mutableStateOf<ReactionType?>(null) }
+  var pendingEatPlace by remember { mutableStateOf<Place?>(null) }
+
+  val locationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestMultiplePermissions(),
+  ) { results ->
+    if (results.values.any { it }) {
+      viewModel.refreshGpsLocation()
+    }
+  }
+
+  val driveConsentLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartIntentSenderForResult(),
+  ) { res ->
+    if (res.resultCode == Activity.RESULT_OK) {
+      viewModel.onDriveConsentResult(res.data)
+    } else {
+      viewModel.clearDriveConsent()
+    }
+  }
+
+  LaunchedEffect(Unit) {
+    if (!LocationHelper.hasLocationPermission(context)) {
+      locationPermissionLauncher.launch(
+        arrayOf(
+          Manifest.permission.ACCESS_FINE_LOCATION,
+          Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
+      )
+    }
+  }
+
+  LaunchedEffect(uiState.pendingDriveConsent) {
+    val pending = uiState.pendingDriveConsent
+    if (pending != null) {
+      driveConsentLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+    }
+  }
+
+  LaunchedEffect(sharedLink) {
+    if (!sharedLink.isNullOrBlank()) {
+      if (GoogleSheetClient.isGoogleSheetUrl(sharedLink)) {
+        viewModel.importSheet(sharedLink)
+      } else {
+        localAlert = "Link vừa chia sẻ không phải Google Sheet: $sharedLink"
+      }
+      onSharedLinkConsumed()
+    }
+  }
+
+  LaunchedEffect(activeReaction) {
+    val reaction = activeReaction ?: return@LaunchedEffect
+    when (reaction) {
+      ReactionType.CELEBRATE -> {
+        delay(850L)
+        val placeToOpen = pendingEatPlace
+        pendingEatPlace = null
+        activeReaction = null
+        if (placeToOpen != null) {
+          val err = openGoogleMapsDirections(context, placeToOpen)
+          if (err != null) localAlert = err
+        }
+      }
+      ReactionType.DISAPPOINTED -> {
+        delay(650L)
+        activeReaction = null
+        viewModel.rejectCurrentCandidate()
+      }
+    }
+  }
+
+  val rotation = remember { Animatable(0f) }
+  val scope = rememberCoroutineScope()
+
+  LaunchedEffect(uiState.spinTriggerId) {
+    val index = uiState.pickedIndex
+    val total = uiState.candidates.size
+    if (uiState.spinTriggerId > 0 && index != null && total > 0) {
+      val sliceSweep = 360f / total
+      val sliceCenter = index * sliceSweep + sliceSweep / 2f
+      val jitter = (Random.nextFloat() - 0.5f) * sliceSweep * 0.45f
+      val desiredMod = (270f - (sliceCenter + jitter) + 360f) % 360f
+      val currentMod = ((rotation.value % 360f) + 360f) % 360f
+      val delta = ((desiredMod - currentMod) + 360f) % 360f
+      val target = rotation.value + 360f * 6f + delta
+
+      rotation.animateTo(
+        targetValue = target,
+        animationSpec = tween(
+          durationMillis = 3200,
+          easing = CubicBezierEasing(0.10f, 0.92f, 0.18f, 1f),
+        ),
+      )
+      viewModel.onSpinAnimationFinished()
+    }
+  }
+
+  Scaffold(
+    modifier = modifier.fillMaxSize(),
+    containerColor = PixelPalette.Background,
+    topBar = {
+      CenterAlignedTopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(
+          containerColor = PixelPalette.CardBg,
+          titleContentColor = PixelPalette.Ink,
+        ),
+        navigationIcon = {
+          TextButton(onClick = { showAccountDialog = true }) {
+            val label = uiState.currentUser?.displayName?.take(10) ?: "ĐĂNG NHẬP"
+            Text(
+              text = label,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              color = PixelPalette.Ink,
+              fontSize = 11.sp,
+            )
+          }
+        },
+        title = {
+          Text(
+            text = "J1IT PIXEL",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 18.sp,
+          )
+        },
+        actions = {
+          TextButton(onClick = { showPlacesSheet = true }) {
+            Text(
+              text = "QUÁN (${uiState.allPlaces.size})",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              color = PixelPalette.Ink,
+              fontSize = 11.sp,
+            )
+          }
+        },
+      )
+    },
+    floatingActionButton = {
+      Box(
+        modifier = Modifier
+          .size(56.dp)
+          .drawBehind {
+            val offset = 3.dp.toPx()
+            drawRect(color = PixelPalette.Ink, topLeft = Offset(offset, offset), size = size)
+          }
+          .background(PixelPalette.Gold, PixelShape)
+          .border(2.dp, PixelPalette.Ink, PixelShape)
+          .clickable { showSheetDialog = true },
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "+",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 26.sp,
+          color = PixelPalette.Ink,
+        )
+      }
+    },
+  ) { innerPadding ->
+    Column(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(innerPadding)
+        .verticalScroll(rememberScrollState())
+        .padding(horizontal = 16.dp, vertical = 10.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PixelButton(
+          text = if (uiState.isImportingSheet) "ĐANG TẢI..." else "CẬP NHẬT",
+          onClick = { viewModel.importSheet(uiState.sheetUrl) },
+          enabled = !uiState.isImportingSheet,
+          modifier = Modifier.weight(1f),
+          containerColor = PixelPalette.Gold,
+          fontSize = 11.sp,
+        )
+        PixelButton(
+          text = "ĐỔI SHEET",
+          onClick = { showSheetDialog = true },
+          modifier = Modifier.weight(1f),
+          containerColor = PixelPalette.Surface,
+          fontSize = 11.sp,
+        )
+        PixelButton(
+          text = "LÀM MỚI",
+          onClick = {
+            if (!uiState.isSpinning) {
+              viewModel.resetWheel()
+              scope.launch { rotation.animateTo(0f, tween(350)) }
+            }
+          },
+          enabled = !uiState.isSpinning,
+          modifier = Modifier.weight(1f),
+          containerColor = PixelPalette.Teal,
+          contentColor = Color.White,
+          fontSize = 11.sp,
+        )
+      }
+
+      WheelFilterPanel(
+        selectedCategory = uiState.selectedCategory,
+        maxRadiusKm = uiState.maxRadiusKm,
+        onlyUnvisited = uiState.onlyUnvisited,
+        hasRealGps = uiState.hasRealGps,
+        isLocating = uiState.isLocating,
+        onSelectCategory = viewModel::setCategory,
+        onSelectRadius = viewModel::setRadiusKm,
+        onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
+        onRefreshGps = {
+          if (LocationHelper.hasLocationPermission(context)) {
+            viewModel.refreshGpsLocation()
+          } else {
+            locationPermissionLauncher.launch(
+              arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION,
+              )
+            )
+          }
+        },
+      )
+
+      uiState.statusMessage?.let { msg ->
+        PixelPanel(
+          modifier = Modifier.fillMaxWidth(),
+          backgroundColor = PixelPalette.CardBg,
+          shadowOffset = 2.dp,
+          contentPadding = PaddingValues(8.dp),
+        ) {
+          Text(
+            text = msg,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = PixelPalette.Ink,
+          )
+        }
+      }
+
+      LuckyWheelWithCenterButton(
+        candidates = uiState.candidates,
+        rotationDegrees = rotation.value,
+        isSpinning = uiState.isSpinning,
+        onSpinClick = viewModel::spin,
+      )
+
+      if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
+        PixelPanel(backgroundColor = PixelPalette.CardBg) {
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = if (uiState.allPlaces.isEmpty()) {
+                "Chưa có quán nào. Hãy bấm + để nhập link Google Sheet."
+              } else {
+                "Không có quán nào khớp bộ lọc hoặc bạn đã bỏ qua hết."
+              },
+              fontFamily = FontFamily.Monospace,
+              fontSize = 12.sp,
+              color = PixelPalette.Ink,
+            )
+            if (uiState.excludedIds.isNotEmpty()) {
+              PixelButton(
+                text = "QUAY LẠI TỪ ĐẦU",
+                onClick = viewModel::resetExclusions,
+              )
+            }
+          }
+        }
+      }
+
+      Spacer(modifier = Modifier.height(72.dp))
+    }
+  }
+
+  // Pop-up "ĂN" / "KHÔNG ĂN" when the wheel stops spinning.
+  val result = uiState.pickedCandidate
+  if (result != null && !uiState.isSpinning && activeReaction == null) {
+    Dialog(onDismissRequest = { activeReaction = ReactionType.DISAPPOINTED }) {
+      EatOrSkipPopup(
+        candidate = result,
+        onSkip = { activeReaction = ReactionType.DISAPPOINTED },
+        onEat = {
+          pendingEatPlace = result.place
+          activeReaction = ReactionType.CELEBRATE
+        },
+        onOpenUrl = { url -> openExternalUrl(context, url) },
+      )
+    }
+  }
+
+  activeReaction?.let { reaction ->
+    ReactionOverlay(type = reaction)
+  }
+
+  if (showPlacesSheet) {
+    ModalBottomSheet(
+      onDismissRequest = { showPlacesSheet = false },
+      containerColor = PixelPalette.Background,
+    ) {
+      val shownPlaces = when (listCategoryFilter) {
+        null -> uiState.allPlaces
+        else -> uiState.allPlaces.filter { it.category == listCategoryFilter }
+      }
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 8.dp),
+      ) {
+        Text(
+          text = "DANH SÁCH QUÁN (${shownPlaces.size}/${uiState.allPlaces.size})",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 16.sp,
+          color = PixelPalette.Ink,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          PixelChip(
+            label = "Tất cả",
+            selected = listCategoryFilter == null,
+            onClick = { listCategoryFilter = null },
+          )
+          PixelChip(
+            label = "Quán ăn",
+            selected = listCategoryFilter == PlaceCategory.FOOD,
+            onClick = { listCategoryFilter = PlaceCategory.FOOD },
+          )
+          PixelChip(
+            label = "Quán nước",
+            selected = listCategoryFilter == PlaceCategory.HANGOUT,
+            onClick = { listCategoryFilter = PlaceCategory.HANGOUT },
+          )
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        LazyColumn(
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(380.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(shownPlaces, key = { it.id }) { place ->
+            SavedPlaceRow(place = place, onDelete = { viewModel.deletePlace(place.id) })
+          }
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+      }
+    }
+  }
+
+  if (showSheetDialog) {
+    ImportSheetDialog(
+      currentUrl = uiState.sheetUrl,
+      onDismiss = { showSheetDialog = false },
+      onImport = { newUrl ->
+        viewModel.importSheet(newUrl)
+        showSheetDialog = false
+      },
+    )
+  }
+
+  if (showAccountDialog) {
+    GoogleAccountDialog(
+      user = uiState.currentUser,
+      placeCount = uiState.allPlaces.size,
+      isCloudBusy = uiState.isCloudBusy,
+      authMessage = uiState.authMessage,
+      onGoogleSignIn = { viewModel.signInGoogle(context) },
+      onUploadCloud = viewModel::uploadToGoogleCloud,
+      onRestoreCloud = viewModel::restoreFromGoogleCloud,
+      onSignOut = viewModel::signOut,
+      onDismiss = { showAccountDialog = false },
+    )
+  }
+
+  val alertText = localAlert ?: uiState.errorMessage
+  if (alertText != null) {
+    AlertDialog(
+      onDismissRequest = {
+        localAlert = null
+        viewModel.clearError()
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            localAlert = null
+            viewModel.clearError()
+          },
+        ) {
+          Text("Đóng")
+        }
+      },
+      title = { Text("Thông báo") },
+      text = { Text(alertText) },
+    )
+  }
+}
+
+@Composable
+private fun WheelFilterPanel(
+  selectedCategory: PlaceCategory?,
+  maxRadiusKm: Double,
+  onlyUnvisited: Boolean,
+  hasRealGps: Boolean,
+  isLocating: Boolean,
+  onSelectCategory: (PlaceCategory?) -> Unit,
+  onSelectRadius: (Double) -> Unit,
+  onToggleUnvisited: () -> Unit,
+  onRefreshGps: () -> Unit,
+) {
+  PixelPanel(
+    modifier = Modifier.fillMaxWidth(),
+    backgroundColor = PixelPalette.CardBg,
+    shadowOffset = 2.dp,
+    contentPadding = PaddingValues(10.dp),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth(),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PixelChip(
+          label = "Tất cả",
+          selected = selectedCategory == null,
+          onClick = { onSelectCategory(null) },
+        )
+        PixelChip(
+          label = "Quán ăn",
+          selected = selectedCategory == PlaceCategory.FOOD,
+          onClick = { onSelectCategory(PlaceCategory.FOOD) },
+        )
+        PixelChip(
+          label = "Quán nước",
+          selected = selectedCategory == PlaceCategory.HANGOUT,
+          onClick = { onSelectCategory(PlaceCategory.HANGOUT) },
+        )
+        PixelChip(
+          label = "Chưa đi",
+          selected = onlyUnvisited,
+          onClick = onToggleUnvisited,
+          selectedColor = PixelPalette.Coral.copy(alpha = 0.35f),
+        )
+      }
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PixelChip(
+          label = when {
+            isLocating -> "GPS..."
+            hasRealGps -> "GPS ✓"
+            else -> "Bật GPS"
+          },
+          selected = hasRealGps,
+          onClick = onRefreshGps,
+          selectedColor = Color(0xFFB7E4C7),
+        )
+        listOf(2.0 to "<2 km", 5.0 to "<5 km", 10.0 to "<10 km", 0.0 to "Mọi nơi").forEach { (km, label) ->
+          PixelChip(
+            label = label,
+            selected = maxRadiusKm == km,
+            onClick = { onSelectRadius(km) },
+            selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun LuckyWheelWithCenterButton(
+  candidates: List<WheelCandidate>,
+  rotationDegrees: Float,
+  isSpinning: Boolean,
+  onSpinClick: () -> Unit,
+) {
+  val textMeasurer = rememberTextMeasurer()
+  val canSpin = !isSpinning && candidates.isNotEmpty()
+  val fontSize = if (candidates.size > 18) 8.sp else 10.sp
+  val maxChars = if (candidates.size > 18) 9 else 11
+
+  // Pre-measure slice labels once per candidate list so 60fps rotation stays GPU-bound.
+  val measuredLabels = remember(candidates, fontSize, maxChars) {
+    candidates.map { candidate ->
+      val label = candidate.place.name.let {
+        if (it.length > maxChars) it.take(maxChars - 1) + "…" else it
+      }
+      textMeasurer.measure(
+        text = label,
+        style = TextStyle(
+          color = Color.White,
+          fontFamily = FontFamily.Monospace,
+          fontSize = fontSize,
+          fontWeight = FontWeight.ExtraBold,
+        ),
+      )
+    }
+  }
+
+  Box(
+    modifier = Modifier.size(310.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    // Rotating wheel disc isolated onto a GPU graphicsLayer.
+    Canvas(
+      modifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer { rotationZ = rotationDegrees },
+    ) {
+      val diameter = size.minDimension - 22f
+      val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
+      val arcSize = Size(diameter, diameter)
+      val radius = diameter / 2f
+      val center = Offset(size.width / 2f, size.height / 2f)
+
+      drawCircle(color = PixelPalette.Ink, radius = radius + 8f, center = center)
+      drawCircle(color = PixelPalette.Gold, radius = radius + 4f, center = center)
+
+      if (candidates.isEmpty()) {
+        drawArc(
+          color = Color(0xFFDAD5C9),
+          startAngle = 0f,
+          sweepAngle = 360f,
+          useCenter = true,
+          topLeft = topLeft,
+          size = arcSize,
+        )
+      } else {
+        val sweep = 360f / candidates.size
+        candidates.forEachIndexed { idx, _ ->
+          val startAngle = idx * sweep
+          drawArc(
+            color = WheelSliceColors[idx % WheelSliceColors.size],
+            startAngle = startAngle,
+            sweepAngle = sweep,
+            useCenter = true,
+            topLeft = topLeft,
+            size = arcSize,
+          )
+          drawArc(
+            color = PixelPalette.Ink,
+            startAngle = startAngle,
+            sweepAngle = sweep,
+            useCenter = true,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = 3f),
+          )
+
+          val midAngle = startAngle + sweep / 2f
+          val measured = measuredLabels[idx]
+          rotate(degrees = midAngle, pivot = center) {
+            val textTopLeft = Offset(
+              x = center.x + radius * 0.34f,
+              y = center.y - measured.size.height / 2f,
+            )
+            drawText(textLayoutResult = measured, topLeft = textTopLeft)
+          }
+        }
+      }
+    }
+
+    // Static top pointer arrow so it does not rotate with the disc.
+    Canvas(modifier = Modifier.fillMaxSize()) {
+      val cx = size.width / 2f
+      val pointer = Path().apply {
+        moveTo(cx, 28f)
+        lineTo(cx - 16f, 2f)
+        lineTo(cx + 16f, 2f)
+        close()
+      }
+      drawPath(pointer, color = PixelPalette.Coral)
+      drawPath(pointer, color = PixelPalette.Ink, style = Stroke(width = 4f))
+    }
+
+    Box(
+      modifier = Modifier
+        .size(84.dp)
+        .clip(CircleShape)
+        .background(if (canSpin) PixelPalette.Gold else Color(0xFFDAD5C9))
+        .border(3.dp, PixelPalette.Ink, CircleShape)
+        .clickable(enabled = canSpin, onClick = onSpinClick),
+      contentAlignment = Alignment.Center,
+    ) {
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+          text = if (isSpinning) "..." else "QUAY",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 16.sp,
+          color = PixelPalette.Ink,
+        )
+        Text(
+          text = "${candidates.size}",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          fontSize = 10.sp,
+          color = PixelPalette.Ink,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun EatOrSkipPopup(
+  candidate: WheelCandidate,
+  onSkip: () -> Unit,
+  onEat: () -> Unit,
+  onOpenUrl: (String) -> Unit,
+) {
+  val kindLabel = if (candidate.place.category == PlaceCategory.HANGOUT) "Quán nước" else "Quán ăn"
+  val distanceLabel = if (candidate.distanceKm >= 0.0) {
+    String.format(java.util.Locale.US, " • %.2f km", candidate.distanceKm)
+  } else {
+    ""
+  }
+
+  PixelPanel(
+    modifier = Modifier.fillMaxWidth(),
+    backgroundColor = PixelPalette.CardBg,
+    contentPadding = PaddingValues(16.dp),
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Text(
+        text = "$kindLabel$distanceLabel",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = PixelPalette.Teal,
+      )
+      Text(
+        text = candidate.place.name,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 18.sp,
+        color = PixelPalette.Ink,
+      )
+      Text(
+        text = "Địa chỉ: ${candidate.place.address}",
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+        color = PixelPalette.Ink,
+      )
+      candidate.place.notes?.let { notes ->
+        Text(
+          text = notes,
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = PixelPalette.Muted,
+        )
+      }
+
+      candidate.place.tiktokUrl?.let { rawReview ->
+        val isHttpUrl = rawReview.startsWith("http://") || rawReview.startsWith("https://")
+        val targetUrl = if (isHttpUrl) {
+          rawReview
+        } else {
+          "https://www.tiktok.com/search?q=${Uri.encode("${candidate.place.name} ${candidate.place.address}")}"
+        }
+        val label = if (isHttpUrl) "Mở Link Review ↗" else "Tìm Review ($rawReview) ↗"
+        PixelChip(
+          label = label,
+          selected = true,
+          selectedColor = PixelPalette.Gold.copy(alpha = 0.65f),
+          onClick = { onOpenUrl(targetUrl) },
+        )
+        if (isHttpUrl) {
+          Text(
+            text = rawReview,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = PixelPalette.Blue,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable { onOpenUrl(targetUrl) },
+          )
+        }
+      }
+
+      Spacer(modifier = Modifier.height(4.dp))
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        PixelButton(
+          text = "KHÔNG ĂN",
+          onClick = onSkip,
+          modifier = Modifier.weight(1f),
+          containerColor = PixelPalette.Surface,
+        )
+        PixelButton(
+          text = "ĂN (CHỈ ĐƯỜNG)",
+          onClick = onEat,
+          modifier = Modifier.weight(1f),
+          containerColor = PixelPalette.Teal,
+          contentColor = Color.White,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ReactionOverlay(type: ReactionType) {
+  val progress = remember { Animatable(0f) }
+  LaunchedEffect(type) {
+    progress.snapTo(0f)
+    progress.animateTo(
+      targetValue = 1f,
+      animationSpec = tween(durationMillis = if (type == ReactionType.CELEBRATE) 800 else 600),
+    )
+  }
+
+  val particles = remember(type) {
+    List(26) { idx ->
+      Triple(
+        (idx * 37 % 100) / 100f,
+        0.1f + (idx * 19 % 50) / 100f,
+        WheelSliceColors[idx % WheelSliceColors.size],
+      )
+    }
+  }
+
+  Dialog(onDismissRequest = {}) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(210.dp),
+      contentAlignment = Alignment.Center,
+    ) {
+      Canvas(modifier = Modifier.fillMaxSize()) {
+        val t = progress.value
+        particles.forEach { (xFrac, speed, color) ->
+          val x = xFrac * size.width
+          val y = ((t * (1.2f + speed)) % 1.1f) * size.height
+          val particleColor = if (type == ReactionType.CELEBRATE) color else PixelPalette.Blue
+          val sz = if (type == ReactionType.CELEBRATE) 14f else 10f
+          drawRect(
+            color = particleColor,
+            topLeft = Offset(x, y),
+            size = Size(sz, if (type == ReactionType.CELEBRATE) sz else sz * 1.8f),
+          )
+        }
+      }
+
+      PixelPanel(
+        backgroundColor = if (type == ReactionType.CELEBRATE) PixelPalette.Gold else PixelPalette.CardBg,
+        contentPadding = PaddingValues(18.dp),
+      ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Text(
+            text = if (type == ReactionType.CELEBRATE) "CHÚC MỪNG!" else "TIẾC QUÁ...",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 20.sp,
+            color = PixelPalette.Ink,
+          )
+          Spacer(modifier = Modifier.height(4.dp))
+          Text(
+            text = if (type == ReactionType.CELEBRATE) {
+              "Đang mở Google Maps đi ăn thôi! 🎉"
+            } else {
+              "Quay lại chọn quán khác nào! 😢"
+            },
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            color = PixelPalette.Ink,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SavedPlaceRow(
+  place: Place,
+  onDelete: () -> Unit,
+) {
+  val kind = if (place.category == PlaceCategory.HANGOUT) "Quán nước" else "Quán ăn"
+  PixelPanel(
+    modifier = Modifier.fillMaxWidth(),
+    backgroundColor = PixelPalette.Surface,
+    shadowOffset = 2.dp,
+    contentPadding = PaddingValues(10.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "${place.name} ($kind)",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          color = PixelPalette.Ink,
+        )
+        Text(
+          text = place.address,
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = PixelPalette.Muted,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+        place.notes?.let { notes ->
+          Text(
+            text = notes,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = PixelPalette.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+      }
+      Spacer(modifier = Modifier.width(8.dp))
+      TextButton(onClick = onDelete) {
+        Text(
+          text = "XÓA",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          color = PixelPalette.Coral,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ImportSheetDialog(
+  currentUrl: String,
+  onDismiss: () -> Unit,
+  onImport: (String) -> Unit,
+) {
+  var sheetUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Nhập link Google Sheet") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "Dán link Google Sheet (cần bật quyền 'Ai có đường liên kết đều có thể xem') hoặc dùng nút Chia sẻ từ Google Sheets sang J1IT.",
+          style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(
+          value = sheetUrl,
+          onValueChange = { sheetUrl = it },
+          label = { Text("Link Google Sheet") },
+          maxLines = 3,
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onImport(sheetUrl) },
+        enabled = sheetUrl.isNotBlank(),
+      ) {
+        Text("Tải vào vòng quay")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Hủy") }
+    },
+  )
+}
+
+@Composable
+private fun GoogleAccountDialog(
+  user: SignedInUser?,
+  placeCount: Int,
+  isCloudBusy: Boolean,
+  authMessage: String?,
+  onGoogleSignIn: () -> Unit,
+  onUploadCloud: () -> Unit,
+  onRestoreCloud: () -> Unit,
+  onSignOut: () -> Unit,
+  onDismiss: () -> Unit,
+) {
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Tài khoản & Google Cloud") },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        if (user == null) {
+          Text(
+            text = "Đăng nhập Google để tải dữ liệu quán ($placeCount quán) lên Google Drive Cloud của bạn.",
+            style = MaterialTheme.typography.bodyMedium,
+          )
+          Button(
+            onClick = onGoogleSignIn,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Đăng nhập bằng Google")
+          }
+        } else {
+          Text(
+            text = "Tài khoản: ${user.displayName}",
+            fontWeight = FontWeight.Bold,
+          )
+          user.email?.let {
+            Text(text = it, style = MaterialTheme.typography.bodySmall)
+          }
+          Button(
+            onClick = onUploadCloud,
+            enabled = !isCloudBusy,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(if (isCloudBusy) "Đang xử lý..." else "Tải lên Google Cloud ($placeCount quán)")
+          }
+          OutlinedButton(
+            onClick = onRestoreCloud,
+            enabled = !isCloudBusy,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Khôi phục từ Google Cloud")
+          }
+          OutlinedButton(
+            onClick = onSignOut,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text("Đăng xuất")
+          }
+        }
+        authMessage?.let { msg ->
+          Text(
+            text = msg,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text("Đóng") }
+    },
+  )
+}
+
+private fun openGoogleMapsDirections(context: Context, place: Place): String? {
+  val pm = context.packageManager
+  val query = if (place.address.equals(place.name, ignoreCase = true)) {
+    place.address
+  } else {
+    "${place.name}, ${place.address}"
+  }
+  val encoded = Uri.encode(query)
+
+  val navUri = Uri.parse("google.navigation:q=$encoded")
+  val navIntent = Intent(Intent.ACTION_VIEW, navUri).setPackage("com.google.android.apps.maps")
+  if (navIntent.resolveActivity(pm) != null && runCatching { context.startActivity(navIntent) }.isSuccess) {
+    return null
+  }
+
+  val geoUri = Uri.parse("geo:0,0?q=$encoded")
+  val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
+  if (geoIntent.resolveActivity(pm) != null && runCatching { context.startActivity(geoIntent) }.isSuccess) {
+    return null
+  }
+
+  val webUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encoded")
+  val webIntent = Intent(Intent.ACTION_VIEW, webUri)
+  return if (runCatching { context.startActivity(webIntent) }.isSuccess) {
+    null
+  } else {
+    "Không tìm thấy Google Maps hoặc trình duyệt để mở chỉ đường."
+  }
+}
+
+private fun openExternalUrl(context: Context, url: String) {
+  runCatching {
+    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+  }
+}

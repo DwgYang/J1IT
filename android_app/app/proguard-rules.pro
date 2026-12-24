@@ -1,0 +1,3 @@
+-keep class com.sun.jna.** { *; }
+-dontwarn com.sun.jna.**
+-keep class com.j1it.app.rust.** { *; }

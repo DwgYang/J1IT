@@ -1,0 +1,455 @@
+package com.j1it.app.ui.wheel
+
+import android.app.Application
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.j1it.app.data.GoogleSheetClient
+import com.j1it.app.rust.J1itEngine
+import com.j1it.app.rust.Place
+import com.j1it.app.rust.PlaceCategory
+import com.j1it.app.rust.WheelCandidate
+import com.j1it.app.sync.AuthPrefs
+import com.j1it.app.sync.DriveAuthOutcome
+import com.j1it.app.sync.GoogleAuthHelper
+import com.j1it.app.sync.GoogleDriveBackup
+import com.j1it.app.sync.SignedInUser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class PendingDriveAction {
+  UPLOAD,
+  RESTORE,
+}
+
+data class WheelUiState(
+  val candidates: List<WheelCandidate> = emptyList(),
+  val allPlaces: List<Place> = emptyList(),
+  val selectedCategory: PlaceCategory? = null,
+  val maxRadiusKm: Double = 0.0,
+  val onlyUnvisited: Boolean = false,
+  val excludedIds: List<String> = emptyList(),
+  val pickedCandidate: WheelCandidate? = null,
+  val pickedIndex: Int? = null,
+  val isSpinning: Boolean = false,
+  val spinTriggerId: Int = 0,
+  val userLat: Double = 0.0,
+  val userLng: Double = 0.0,
+  val hasRealGps: Boolean = false,
+  val isLocating: Boolean = false,
+  val sheetUrl: String = GoogleSheetClient.DEFAULT_SHEET_URL,
+  val isImportingSheet: Boolean = false,
+  val statusMessage: String? = null,
+  val currentUser: SignedInUser? = null,
+  val isCloudBusy: Boolean = false,
+  val authMessage: String? = null,
+  val pendingDriveConsent: PendingIntent? = null,
+  val errorMessage: String? = null,
+)
+
+class WheelViewModel(application: Application) : AndroidViewModel(application) {
+  private val dbPath = application.filesDir.resolve("j1it.db").absolutePath
+  private val engine: J1itEngine by lazy {
+    System.loadLibrary("j1it_core")
+    J1itEngine(dbPath)
+  }
+
+  private val _uiState = MutableStateFlow(WheelUiState())
+  val uiState: StateFlow<WheelUiState> = _uiState.asStateFlow()
+
+  private var geocodeJob: Job? = null
+  private var pendingDriveAction: PendingDriveAction = PendingDriveAction.UPLOAD
+
+  init {
+    val savedUser = AuthPrefs.getUser(application)
+    val savedSheet = AuthPrefs.getSheetUrl(application)
+    _uiState.update { it.copy(currentUser = savedUser, sheetUrl = savedSheet) }
+
+    viewModelScope.launch {
+      refreshGpsInternal()
+      loadInitialOrImportSheet(savedSheet)
+    }
+  }
+
+  fun refreshGpsLocation() {
+    viewModelScope.launch {
+      refreshGpsInternal()
+      refreshData()
+      startBackgroundGeocoding()
+    }
+  }
+
+  private suspend fun refreshGpsInternal() {
+    _uiState.update { it.copy(isLocating = true) }
+    val loc = LocationHelper.getCurrentOrLastLocation(getApplication())
+    if (loc != null) {
+      _uiState.update {
+        it.copy(
+          userLat = loc.latitude,
+          userLng = loc.longitude,
+          hasRealGps = true,
+          isLocating = false,
+        )
+      }
+    } else {
+      _uiState.update { it.copy(isLocating = false) }
+    }
+  }
+
+  private suspend fun loadInitialOrImportSheet(sheetUrl: String) {
+    val existingResult = runCatching {
+      withContext(Dispatchers.IO) { engine.listPlaces(null) }
+    }
+    if (existingResult.isFailure) {
+      _uiState.update { it.copy(errorMessage = formatError(existingResult.exceptionOrNull()!!)) }
+      return
+    }
+
+    val existing = existingResult.getOrThrow()
+    if (existing.isEmpty()) {
+      importSheet(sheetUrl)
+    } else {
+      refreshData()
+      startBackgroundGeocoding()
+    }
+  }
+
+  fun importSheet(url: String) {
+    if (_uiState.value.isImportingSheet) return
+    val ctx = getApplication<Application>()
+    val trimmed = url.trim()
+    if (trimmed.isEmpty()) return
+
+    _uiState.update {
+      it.copy(
+        isImportingSheet = true,
+        statusMessage = "Đang tải dữ liệu từ Google Sheet...",
+        pickedCandidate = null,
+        pickedIndex = null,
+      )
+    }
+
+    viewModelScope.launch {
+      val result = runCatching {
+        val csv = GoogleSheetClient.fetchCsv(trimmed).getOrThrow()
+        val count = withContext(Dispatchers.IO) { engine.importSheetCsv(csv) }
+        AuthPrefs.saveSheetUrl(ctx, trimmed)
+        count
+      }
+
+      result.onSuccess { count ->
+        _uiState.update {
+          it.copy(
+            isImportingSheet = false,
+            sheetUrl = trimmed,
+            excludedIds = emptyList(),
+            statusMessage = "Đã nạp $count quán từ Google Sheet ✓",
+          )
+        }
+        refreshData()
+        startBackgroundGeocoding()
+      }.onFailure { err ->
+        _uiState.update {
+          it.copy(
+            isImportingSheet = false,
+            errorMessage = formatError(err),
+            statusMessage = null,
+          )
+        }
+      }
+    }
+  }
+
+  private fun startBackgroundGeocoding() {
+    geocodeJob?.cancel()
+    geocodeJob = viewModelScope.launch(Dispatchers.IO) {
+      val ctx = getApplication<Application>()
+      val places = runCatching { engine.listPlaces(null) }.getOrNull() ?: return@launch
+      val unresolved = places.filter { kotlin.math.abs(it.latitude) < 0.0001 && kotlin.math.abs(it.longitude) < 0.0001 }
+      if (unresolved.isEmpty()) return@launch
+
+      var updatedAny = false
+      for (place in unresolved) {
+        val coords = LocationHelper.geocodeAddress(ctx, place.address)
+          ?: LocationHelper.geocodeAddress(ctx, "${place.name}, ${place.address}")
+        if (coords != null) {
+          runCatching { engine.updatePlaceCoords(place.id, coords.first, coords.second) }
+          updatedAny = true
+        }
+      }
+      if (updatedAny) {
+        refreshData()
+      }
+    }
+  }
+
+  fun setCategory(category: PlaceCategory?) {
+    _uiState.update {
+      it.copy(selectedCategory = category, pickedCandidate = null, pickedIndex = null)
+    }
+    refreshData()
+  }
+
+  fun setRadiusKm(radiusKm: Double) {
+    _uiState.update {
+      it.copy(maxRadiusKm = radiusKm, pickedCandidate = null, pickedIndex = null)
+    }
+    refreshData()
+  }
+
+  fun setOnlyUnvisited(onlyUnvisited: Boolean) {
+    _uiState.update {
+      it.copy(onlyUnvisited = onlyUnvisited, pickedCandidate = null, pickedIndex = null)
+    }
+    refreshData()
+  }
+
+  fun spin() {
+    val state = _uiState.value
+    if (state.isSpinning || state.candidates.isEmpty()) return
+
+    viewModelScope.launch {
+      val picked = withContext(Dispatchers.IO) { engine.spinWheel(state.candidates) }
+      if (picked != null) {
+        val index = state.candidates.indexOfFirst { it.place.id == picked.place.id }
+        if (index >= 0) {
+          _uiState.update {
+            it.copy(
+              isSpinning = true,
+              pickedCandidate = picked,
+              pickedIndex = index,
+              spinTriggerId = it.spinTriggerId + 1,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  fun onSpinAnimationFinished() {
+    _uiState.update { it.copy(isSpinning = false) }
+  }
+
+  fun rejectCurrentCandidate() {
+    val current = _uiState.value.pickedCandidate ?: return
+    _uiState.update {
+      it.copy(
+        excludedIds = it.excludedIds + current.place.id,
+        pickedCandidate = null,
+        pickedIndex = null,
+      )
+    }
+    refreshData()
+  }
+
+  fun resetExclusions() {
+    _uiState.update {
+      it.copy(excludedIds = emptyList(), pickedCandidate = null, pickedIndex = null)
+    }
+    refreshData()
+  }
+
+  fun resetWheel() {
+    _uiState.update {
+      it.copy(
+        selectedCategory = null,
+        maxRadiusKm = 0.0,
+        onlyUnvisited = false,
+        excludedIds = emptyList(),
+        pickedCandidate = null,
+        pickedIndex = null,
+        statusMessage = "Đã làm mới vòng quay về trạng thái ban đầu ✓",
+      )
+    }
+    refreshData()
+  }
+
+  fun deletePlace(id: String) {
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) { engine.deletePlace(id) }
+      }.onSuccess {
+        _uiState.update { state ->
+          val cleared = if (state.pickedCandidate?.place?.id == id) null else state.pickedCandidate
+          state.copy(pickedCandidate = cleared)
+        }
+        refreshData()
+      }.onFailure { err ->
+        _uiState.update { it.copy(errorMessage = formatError(err)) }
+      }
+    }
+  }
+
+  fun signInGoogle(activityContext: Context) {
+    viewModelScope.launch {
+      GoogleAuthHelper.signInWithGoogle(activityContext)
+        .onSuccess { user ->
+          _uiState.update {
+            it.copy(currentUser = user, authMessage = "Đã đăng nhập: ${user.displayName}")
+          }
+        }
+        .onFailure { err ->
+          _uiState.update { it.copy(authMessage = formatError(err)) }
+        }
+    }
+  }
+
+  fun uploadToGoogleCloud() {
+    val user = _uiState.value.currentUser
+    if (user == null) {
+      _uiState.update { it.copy(authMessage = "Hãy đăng nhập Google trước khi tải lên Cloud.") }
+      return
+    }
+    pendingDriveAction = PendingDriveAction.UPLOAD
+    authorizeAndRunDrive(user.email)
+  }
+
+  fun restoreFromGoogleCloud() {
+    val user = _uiState.value.currentUser
+    if (user == null) {
+      _uiState.update { it.copy(authMessage = "Hãy đăng nhập Google trước khi khôi phục.") }
+      return
+    }
+    pendingDriveAction = PendingDriveAction.RESTORE
+    authorizeAndRunDrive(user.email)
+  }
+
+  private fun authorizeAndRunDrive(email: String?) {
+    if (_uiState.value.isCloudBusy) return
+    val ctx = getApplication<Application>()
+    _uiState.update { it.copy(isCloudBusy = true, authMessage = "Đang kết nối Google Drive...") }
+
+    viewModelScope.launch {
+      GoogleDriveBackup.authorizeDrive(ctx, email)
+        .onSuccess { outcome ->
+          when (outcome) {
+            is DriveAuthOutcome.Ready -> executeDriveAction(outcome.accessToken)
+            is DriveAuthOutcome.NeedsConsent -> {
+              _uiState.update {
+                it.copy(
+                  isCloudBusy = false,
+                  pendingDriveConsent = outcome.pendingIntent,
+                  authMessage = "Vui lòng cấp quyền Google Drive...",
+                )
+              }
+            }
+          }
+        }
+        .onFailure { err ->
+          _uiState.update { it.copy(isCloudBusy = false, authMessage = formatError(err)) }
+        }
+    }
+  }
+
+  fun onDriveConsentResult(data: Intent?) {
+    _uiState.update { it.copy(pendingDriveConsent = null) }
+    val ctx = getApplication<Application>()
+    GoogleDriveBackup.extractAccessTokenFromResult(ctx, data)
+      .onSuccess { token ->
+        _uiState.update { it.copy(isCloudBusy = true) }
+        viewModelScope.launch { executeDriveAction(token) }
+      }
+      .onFailure { err ->
+        _uiState.update { it.copy(isCloudBusy = false, authMessage = formatError(err)) }
+      }
+  }
+
+  fun clearDriveConsent() {
+    _uiState.update { it.copy(pendingDriveConsent = null, isCloudBusy = false) }
+  }
+
+  private suspend fun executeDriveAction(accessToken: String) {
+    when (pendingDriveAction) {
+      PendingDriveAction.UPLOAD -> {
+        val result = runCatching {
+          val places = withContext(Dispatchers.IO) { engine.listPlaces(null) }
+          GoogleDriveBackup.uploadPlaces(accessToken, places).getOrThrow()
+        }
+        result.onSuccess { count ->
+          _uiState.update {
+            it.copy(
+              isCloudBusy = false,
+              authMessage = "Đã tải $count quán lên Google Drive Cloud ✓",
+            )
+          }
+        }.onFailure { err ->
+          _uiState.update { it.copy(isCloudBusy = false, authMessage = formatError(err)) }
+        }
+      }
+
+      PendingDriveAction.RESTORE -> {
+        val result = runCatching {
+          GoogleDriveBackup.restorePlaces(accessToken, engine).getOrThrow()
+        }
+        result.onSuccess { count ->
+          _uiState.update {
+            it.copy(
+              isCloudBusy = false,
+              authMessage = "Đã khôi phục $count quán từ Google Drive Cloud ✓",
+            )
+          }
+          refreshData()
+          startBackgroundGeocoding()
+        }.onFailure { err ->
+          _uiState.update { it.copy(isCloudBusy = false, authMessage = formatError(err)) }
+        }
+      }
+    }
+  }
+
+  fun signOut() {
+    val ctx = getApplication<Application>()
+    viewModelScope.launch {
+      GoogleAuthHelper.signOut(ctx)
+      _uiState.update { it.copy(currentUser = null, authMessage = "Đã đăng xuất") }
+    }
+  }
+
+  fun clearError() {
+    _uiState.update { it.copy(errorMessage = null) }
+  }
+
+  private fun refreshData() {
+    val state = _uiState.value
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) {
+          val all = engine.listPlaces(null)
+          val rawCandidates = engine.getWheelCandidates(
+            userLat = state.userLat,
+            userLng = state.userLng,
+            maxRadiusKm = if (state.hasRealGps) state.maxRadiusKm else 0.0,
+            category = state.selectedCategory,
+            excludedIds = state.excludedIds,
+          )
+          val filtered = if (state.onlyUnvisited) {
+            rawCandidates.filter { candidate ->
+              val notes = candidate.place.notes.orEmpty()
+              !notes.contains("Đã đến", ignoreCase = true)
+            }
+          } else {
+            rawCandidates
+          }
+          filtered to all
+        }
+      }.onSuccess { (candidates, all) ->
+        _uiState.update { it.copy(candidates = candidates, allPlaces = all) }
+      }.onFailure { err ->
+        _uiState.update { it.copy(errorMessage = formatError(err)) }
+      }
+    }
+  }
+
+  private fun formatError(err: Throwable): String {
+    val root = generateSequence(err) { it.cause }.last()
+    return "${root::class.java.simpleName}: ${root.message ?: root.toString()}"
+  }
+}

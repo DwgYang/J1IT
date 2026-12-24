@@ -1,0 +1,26 @@
+# Rust build artifacts
+**/target/
+**/*.rs.bk
+
+# Android build artifacts & local config
+android_app/.gradle/
+android_app/build/
+android_app/**/build/
+android_app/.cxx/
+android_app/.idea/
+android_app/local.properties
+android_app/*.iml
+
+# Release signing & OAuth secrets (never commit)
+*.jks
+*.keystore
+keystore.properties
+client_secret_*.json
+
+# Backend local store
+backend_api/cloud_store.json
+
+# OS / IDE
+.idea/
+.DS_Store
+Thumbs.db

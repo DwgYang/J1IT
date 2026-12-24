@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">J1IT</string>
+    <!-- Paste your Google Cloud OAuth 2.0 Web Client ID here to enable Google Sign-In -->
+    <string name="google_web_client_id">1010700525484-ekedmq3ndg51ufsn1bikk21mpslmt4t1.apps.googleusercontent.com</string>
+</resources>
