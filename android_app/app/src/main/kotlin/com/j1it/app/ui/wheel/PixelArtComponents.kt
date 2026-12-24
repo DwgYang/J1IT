@@ -89,7 +89,8 @@ fun PixelButton(
   enabled: Boolean = true,
   containerColor: Color = PixelPalette.Gold,
   contentColor: Color = PixelPalette.Ink,
-  fontSize: TextUnit = 13.sp,
+  fontSize: TextUnit = 12.sp,
+  contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
 ) {
   val bg = if (enabled) containerColor else Color(0xFFDAD5C9)
   val fg = if (enabled) contentColor else PixelPalette.Muted
@@ -97,7 +98,7 @@ fun PixelButton(
   Box(
     modifier = modifier
       .drawBehind {
-        val offsetPx = 3.dp.toPx()
+        val offsetPx = 2.5.dp.toPx()
         drawRect(
           color = PixelPalette.Ink,
           topLeft = Offset(offsetPx, offsetPx),
@@ -107,7 +108,7 @@ fun PixelButton(
       .background(bg, PixelShape)
       .border(2.dp, PixelPalette.Ink, PixelShape)
       .clickable(enabled = enabled, onClick = onClick)
-      .padding(horizontal = 12.dp, vertical = 9.dp),
+      .padding(contentPadding),
     contentAlignment = Alignment.Center,
   ) {
     Text(
@@ -132,24 +133,30 @@ fun PixelChip(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   selectedColor: Color = PixelPalette.Gold,
+  fontSize: TextUnit = 11.sp,
+  contentPadding: PaddingValues = PaddingValues(horizontal = 7.dp, vertical = 5.dp),
 ) {
   Surface(
     onClick = onClick,
     modifier = modifier,
     shape = PixelShape,
     color = if (selected) selectedColor else PixelPalette.Surface,
-    border = BorderStroke(2.dp, PixelPalette.Ink),
+    border = BorderStroke(1.5.dp, PixelPalette.Ink),
   ) {
-    Text(
-      text = label,
-      modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-      color = PixelPalette.Ink,
-      fontFamily = FontFamily.Monospace,
-      fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
-      fontSize = 12.sp,
-      maxLines = 1,
-      softWrap = false,
-    )
+    Box(
+      modifier = Modifier.padding(contentPadding),
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = label,
+        color = PixelPalette.Ink,
+        fontFamily = FontFamily.Monospace,
+        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+        fontSize = fontSize,
+        maxLines = 1,
+        softWrap = false,
+      )
+    }
   }
 }
 

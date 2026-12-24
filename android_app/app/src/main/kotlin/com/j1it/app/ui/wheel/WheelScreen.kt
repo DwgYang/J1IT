@@ -15,7 +15,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +35,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -119,6 +120,7 @@ fun WheelScreen(
   var showAddPlaceDialog by remember { mutableStateOf(false) }
   var showPlacesSheet by remember { mutableStateOf(false) }
   var showAccountDialog by remember { mutableStateOf(false) }
+  var showMenu by remember { mutableStateOf(false) }
   var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
   var listSearchQuery by remember { mutableStateOf("") }
   var localAlert by remember { mutableStateOf<String?>(null) }
@@ -231,15 +233,109 @@ fun WheelScreen(
           titleContentColor = PixelPalette.Ink,
         ),
         navigationIcon = {
-          TextButton(onClick = { showAccountDialog = true }) {
-            val label = uiState.currentUser?.displayName?.take(10) ?: "ĐĂNG NHẬP"
-            Text(
-              text = label,
-              fontFamily = FontFamily.Monospace,
-              fontWeight = FontWeight.ExtraBold,
-              color = PixelPalette.Ink,
-              fontSize = 11.sp,
-            )
+          Box(modifier = Modifier.padding(start = 8.dp)) {
+            Box(
+              modifier = Modifier
+                .size(36.dp)
+                .background(PixelPalette.Surface, PixelShape)
+                .border(1.5.dp, PixelPalette.Ink, PixelShape)
+                .clickable { showMenu = true },
+              contentAlignment = Alignment.Center,
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) {
+                  Box(
+                    modifier = Modifier
+                      .width(16.dp)
+                      .height(2.dp)
+                      .background(PixelPalette.Ink),
+                  )
+                }
+              }
+            }
+
+            DropdownMenu(
+              expanded = showMenu,
+              onDismissRequest = { showMenu = false },
+              modifier = Modifier
+                .background(PixelPalette.CardBg)
+                .border(2.dp, PixelPalette.Ink, PixelShape),
+            ) {
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = if (uiState.isImportingSheet) "Đang tải Sheet..." else "Cập nhật Sheet",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = PixelPalette.Ink,
+                  )
+                },
+                enabled = !uiState.isImportingSheet,
+                onClick = {
+                  showMenu = false
+                  viewModel.importSheet(uiState.sheetUrl)
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = "Đổi link Sheet",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = PixelPalette.Ink,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  showSheetDialog = true
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = "Làm mới vòng quay",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = PixelPalette.Ink,
+                  )
+                },
+                enabled = !uiState.isSpinning,
+                onClick = {
+                  showMenu = false
+                  viewModel.resetWheel()
+                  scope.launch { rotation.animateTo(0f, tween(350)) }
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = if (uiState.soundEnabled) "Âm thanh: Bật" else "Âm thanh: Tắt",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = PixelPalette.Ink,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  viewModel.toggleSound()
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  val accountLabel = uiState.currentUser?.displayName?.let { "Google: $it" } ?: "Đăng nhập Google"
+                  Text(
+                    text = accountLabel,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = PixelPalette.Teal,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  showAccountDialog = true
+                },
+              )
+            }
           }
         },
         title = {
@@ -325,41 +421,6 @@ fun WheelScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          PixelButton(
-            text = if (uiState.isImportingSheet) "ĐANG TẢI..." else "↻ CẬP NHẬT",
-            onClick = { viewModel.importSheet(uiState.sheetUrl) },
-            enabled = !uiState.isImportingSheet,
-            modifier = Modifier.weight(1f),
-            containerColor = PixelPalette.Gold,
-            fontSize = 11.sp,
-          )
-          PixelButton(
-            text = "✎ ĐỔI SHEET",
-            onClick = { showSheetDialog = true },
-            modifier = Modifier.weight(1f),
-            containerColor = PixelPalette.Surface,
-            fontSize = 11.sp,
-          )
-          PixelButton(
-            text = "↺ LÀM MỚI",
-            onClick = {
-              if (!uiState.isSpinning) {
-                viewModel.resetWheel()
-                scope.launch { rotation.animateTo(0f, tween(350)) }
-              }
-            },
-            enabled = !uiState.isSpinning,
-            modifier = Modifier.weight(1f),
-            containerColor = PixelPalette.Teal,
-            contentColor = Color.White,
-            fontSize = 11.sp,
-          )
-        }
-
         uiState.lastNavigatedPlace?.let { navPlace ->
           PixelPanel(
             modifier = Modifier.fillMaxWidth(),
@@ -398,11 +459,9 @@ fun WheelScreen(
         onlyUnvisited = uiState.onlyUnvisited,
         hasRealGps = uiState.hasRealGps,
         isLocating = uiState.isLocating,
-        soundEnabled = uiState.soundEnabled,
         onSelectCategory = viewModel::setCategory,
         onSelectRadius = viewModel::setRadiusKm,
         onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
-        onToggleSound = viewModel::toggleSound,
         onRefreshGps = {
           if (LocationHelper.hasLocationPermission(context)) {
             viewModel.refreshGpsLocation()
@@ -648,80 +707,74 @@ private fun WheelFilterPanel(
   onlyUnvisited: Boolean,
   hasRealGps: Boolean,
   isLocating: Boolean,
-  soundEnabled: Boolean,
   onSelectCategory: (PlaceCategory?) -> Unit,
   onSelectRadius: (Double) -> Unit,
   onToggleUnvisited: () -> Unit,
-  onToggleSound: () -> Unit,
   onRefreshGps: () -> Unit,
 ) {
   PixelPanel(
     modifier = Modifier.fillMaxWidth(),
     backgroundColor = PixelPalette.CardBg,
     shadowOffset = 2.dp,
-    contentPadding = PaddingValues(10.dp),
+    contentPadding = PaddingValues(8.dp),
   ) {
     Column(
       modifier = Modifier.fillMaxWidth(),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
       ) {
         PixelChip(
           label = "Tất cả",
           selected = selectedCategory == null,
           onClick = { onSelectCategory(null) },
+          modifier = Modifier.weight(1f),
         )
         PixelChip(
           label = "Quán ăn",
           selected = selectedCategory == PlaceCategory.FOOD,
           onClick = { onSelectCategory(PlaceCategory.FOOD) },
+          modifier = Modifier.weight(1f),
         )
         PixelChip(
           label = "Quán nước",
           selected = selectedCategory == PlaceCategory.HANGOUT,
           onClick = { onSelectCategory(PlaceCategory.HANGOUT) },
+          modifier = Modifier.weight(1.1f),
         )
         PixelChip(
           label = "Chưa đi",
           selected = onlyUnvisited,
           onClick = onToggleUnvisited,
           selectedColor = PixelPalette.Coral.copy(alpha = 0.35f),
-        )
-        PixelChip(
-          label = if (soundEnabled) "Âm: Bật" else "Âm: Tắt",
-          selected = soundEnabled,
-          onClick = onToggleSound,
-          selectedColor = PixelPalette.Purple.copy(alpha = 0.25f),
+          modifier = Modifier.weight(1f),
         )
       }
 
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
       ) {
         PixelChip(
           label = when {
             isLocating -> "GPS..."
             hasRealGps -> "GPS ✓"
-            else -> "Bật GPS"
+            else -> "GPS"
           },
           selected = hasRealGps,
           onClick = onRefreshGps,
           selectedColor = Color(0xFFB7E4C7),
+          modifier = Modifier.weight(1.05f),
         )
-        listOf(2.0 to "<2 km", 5.0 to "<5 km", 10.0 to "<10 km", 0.0 to "Mọi nơi").forEach { (km, label) ->
+        listOf(2.0 to "2km", 5.0 to "5km", 10.0 to "10km", 0.0 to "Xa").forEach { (km, label) ->
           PixelChip(
             label = label,
             selected = maxRadiusKm == km,
             onClick = { onSelectRadius(km) },
             selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+            modifier = Modifier.weight(1f),
           )
         }
       }
