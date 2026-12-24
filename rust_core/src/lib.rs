@@ -114,6 +114,12 @@ impl J1itEngine {
         db::update_place_coords(&conn, &id, latitude, longitude)
     }
 
+    /// Marks or unmarks a place as visited locally.
+    pub fn set_place_visited(&self, id: String, visited: bool) -> Result<(), J1itError> {
+        let conn = self.lock_conn()?;
+        db::set_place_visited(&conn, &id, visited)
+    }
+
     /// Seeds sample nearby places around `(base_lat, base_lng)` only when the database is empty.
     pub fn seed_sample_places_if_empty(
         &self,
@@ -316,5 +322,15 @@ Ari-kitchen,nhật hàn,48B Đường Lam Sơn,https://vt.tiktok.com/abc,4,Đã 
             .get_wheel_candidates(12.2388, 109.1967, 2.0, None, vec![])
             .unwrap();
         assert!(filtered.iter().any(|c| c.place.id == first_id && c.distance_km >= 0.0));
+
+        engine.set_place_visited(first_id.clone(), true).unwrap();
+        let after_visit = engine.list_places(None).unwrap();
+        let visited_place = after_visit.iter().find(|p| p.id == first_id).unwrap();
+        assert!(visited_place.notes.as_deref().unwrap_or("").contains("Đã đến"));
+
+        engine.set_place_visited(first_id.clone(), false).unwrap();
+        let after_unvisit = engine.list_places(None).unwrap();
+        let unvisited_place = after_unvisit.iter().find(|p| p.id == first_id).unwrap();
+        assert!(!unvisited_place.notes.as_deref().unwrap_or("").contains("Đã đến"));
     }
 }

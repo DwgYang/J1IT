@@ -753,6 +753,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_j1it_core_checksum_method_j1itengine_seed_sample_places_if_empty(
     ): Int
+    external fun uniffi_j1it_core_checksum_method_j1itengine_set_place_visited(
+    ): Int
     external fun uniffi_j1it_core_checksum_method_j1itengine_spin_wheel(
     ): Int
     external fun uniffi_j1it_core_checksum_method_j1itengine_update_place_coords(
@@ -806,6 +808,8 @@ internal object UniffiLib {
     ): Int
     external fun uniffi_j1it_core_fn_method_j1itengine_seed_sample_places_if_empty(`ptr`: Long,`baseLat`: Double,`baseLng`: Double,uniffi_out_err: Pointer, 
     ): Int
+    external fun uniffi_j1it_core_fn_method_j1itengine_set_place_visited(`ptr`: Long,`id`: RustBuffer.ByValue,`visited`: Byte,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_j1it_core_fn_method_j1itengine_spin_wheel(`ptr`: Long,`candidates`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_j1it_core_fn_method_j1itengine_update_place_coords(`ptr`: Long,`id`: RustBuffer.ByValue,`latitude`: Double,`longitude`: Double,uniffi_out_err: Pointer, 
@@ -956,6 +960,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_j1it_core_checksum_method_j1itengine_seed_sample_places_if_empty() and 0xFFFF) != 33041) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_j1it_core_checksum_method_j1itengine_set_place_visited() and 0xFFFF) != 30065) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_j1it_core_checksum_method_j1itengine_spin_wheel() and 0xFFFF) != 15874) {
@@ -1199,6 +1206,29 @@ public object FfiConverterDouble: FfiConverter<Double, Double> {
 /**
  * @suppress
  */
+public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
+    override fun lift(value: Byte): Boolean {
+        return value.toInt() != 0
+    }
+
+    override fun read(buf: ByteBuffer): Boolean {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: Boolean): Byte {
+        return if (value) 1.toByte() else 0.toByte()
+    }
+
+    override fun allocationSize(value: Boolean) = 1UL
+
+    override fun write(value: Boolean, buf: ByteBuffer) {
+        buf.put(lower(value))
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
     // Note: we don't inherit from FfiConverterRustBuffer, because we use a
     // special encoding when lowering/lifting.  We can use `RustBuffer.len` to
@@ -1398,6 +1428,11 @@ public interface J1itEngineInterface {
      * Seeds sample nearby places around `(base_lat, base_lng)` only when the database is empty.
      */
     fun `seedSamplePlacesIfEmpty`(`baseLat`: kotlin.Double, `baseLng`: kotlin.Double): kotlin.UInt
+    
+    /**
+     * Marks or unmarks a place as visited locally.
+     */
+    fun `setPlaceVisited`(`id`: kotlin.String, `visited`: kotlin.Boolean)
     
     /**
      * Picks one random winner from the current candidate slice list.
@@ -1701,6 +1736,24 @@ open class J1itEngine: Disposable, AutoCloseable, J1itEngineInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Marks or unmarks a place as visited locally.
+     */
+    @Throws(J1itException::class)override fun `setPlaceVisited`(`id`: kotlin.String, `visited`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(J1itException) { _status ->
+    UniffiLib.uniffi_j1it_core_fn_method_j1itengine_set_place_visited(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterBoolean.lower(`visited`),_status)
+}
+    }
+    
     
 
     

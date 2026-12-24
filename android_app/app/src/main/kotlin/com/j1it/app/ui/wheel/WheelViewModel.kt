@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.j1it.app.data.GoogleSheetClient
 import com.j1it.app.rust.J1itEngine
+import com.j1it.app.rust.NewPlace
 import com.j1it.app.rust.Place
 import com.j1it.app.rust.PlaceCategory
 import com.j1it.app.rust.WheelCandidate
@@ -36,9 +37,11 @@ data class WheelUiState(
   val selectedCategory: PlaceCategory? = null,
   val maxRadiusKm: Double = 0.0,
   val onlyUnvisited: Boolean = false,
+  val soundEnabled: Boolean = true,
   val excludedIds: List<String> = emptyList(),
   val pickedCandidate: WheelCandidate? = null,
   val pickedIndex: Int? = null,
+  val lastNavigatedPlace: Place? = null,
   val isSpinning: Boolean = false,
   val spinTriggerId: Int = 0,
   val userLat: Double = 0.0,
@@ -210,6 +213,80 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
       it.copy(onlyUnvisited = onlyUnvisited, pickedCandidate = null, pickedIndex = null)
     }
     refreshData()
+  }
+
+  fun toggleSound() {
+    _uiState.update { it.copy(soundEnabled = !it.soundEnabled) }
+  }
+
+  fun addPlaceManual(
+    name: String,
+    address: String,
+    category: PlaceCategory,
+    reviewUrl: String?,
+    dishNote: String?,
+  ) {
+    val state = _uiState.value
+    val ctx = getApplication<Application>()
+    viewModelScope.launch {
+      runCatching {
+        val geocoded = LocationHelper.geocodeAddress(ctx, address)
+          ?: LocationHelper.geocodeAddress(ctx, "$name, $address")
+        val lat = geocoded?.first ?: state.userLat
+        val lng = geocoded?.second ?: state.userLng
+        withContext(Dispatchers.IO) {
+          engine.addPlace(
+            NewPlace(
+              name = name,
+              address = address,
+              latitude = lat,
+              longitude = lng,
+              category = category,
+              imagePath = null,
+              tiktokUrl = reviewUrl?.trim()?.takeIf { it.isNotEmpty() },
+              facebookUrl = null,
+              notes = dishNote?.trim()?.takeIf { it.isNotEmpty() }?.let { "Món: $it" },
+            )
+          )
+        }
+      }.onSuccess {
+        _uiState.update { it.copy(statusMessage = "Đã thêm quán \"$name\" vào vòng quay ✓") }
+        refreshData()
+      }.onFailure { err ->
+        _uiState.update { it.copy(errorMessage = formatError(err)) }
+      }
+    }
+  }
+
+  fun setPlaceVisited(id: String, visited: Boolean) {
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) { engine.setPlaceVisited(id, visited) }
+      }.onSuccess {
+        refreshData()
+      }.onFailure { err ->
+        _uiState.update { it.copy(errorMessage = formatError(err)) }
+      }
+    }
+  }
+
+  fun onOpenedMapsForPlace(place: Place) {
+    _uiState.update { it.copy(lastNavigatedPlace = place) }
+  }
+
+  fun confirmLastNavigatedVisited() {
+    val place = _uiState.value.lastNavigatedPlace ?: return
+    _uiState.update {
+      it.copy(
+        lastNavigatedPlace = null,
+        statusMessage = "Đã đánh dấu \"${place.name}\" là Đã đến ✓",
+      )
+    }
+    setPlaceVisited(place.id, true)
+  }
+
+  fun dismissLastNavigated() {
+    _uiState.update { it.copy(lastNavigatedPlace = null) }
   }
 
   fun spin() {

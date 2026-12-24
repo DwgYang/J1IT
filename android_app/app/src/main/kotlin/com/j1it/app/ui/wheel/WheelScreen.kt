@@ -62,7 +62,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
@@ -74,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.j1it.app.R
 import com.j1it.app.data.GoogleSheetClient
 import com.j1it.app.rust.Place
 import com.j1it.app.rust.PlaceCategory
@@ -82,6 +85,8 @@ import com.j1it.app.sync.SignedInUser
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.random.Random
 
 private enum class ReactionType {
@@ -108,11 +113,14 @@ fun WheelScreen(
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
   val context = LocalContext.current
+  val haptic = LocalHapticFeedback.current
 
   var showSheetDialog by remember { mutableStateOf(false) }
+  var showAddPlaceDialog by remember { mutableStateOf(false) }
   var showPlacesSheet by remember { mutableStateOf(false) }
   var showAccountDialog by remember { mutableStateOf(false) }
   var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
+  var listSearchQuery by remember { mutableStateOf("") }
   var localAlert by remember { mutableStateOf<String?>(null) }
   var activeReaction by remember { mutableStateOf<ReactionType?>(null) }
   var pendingEatPlace by remember { mutableStateOf<Place?>(null) }
@@ -207,6 +215,8 @@ fun WheelScreen(
           easing = CubicBezierEasing(0.10f, 0.92f, 0.18f, 1f),
         ),
       )
+      haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+      SoundFeedback.playWinPopup(uiState.soundEnabled)
       viewModel.onSpinAnimationFinished()
     }
   }
@@ -233,12 +243,24 @@ fun WheelScreen(
           }
         },
         title = {
-          Text(
-            text = "J1IT PIXEL",
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = 18.sp,
-          )
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            PixelSprite(
+              resId = R.drawable.ic_launcher_art,
+              contentDescription = "J1IT",
+              modifier = Modifier
+                .size(26.dp)
+                .border(1.5.dp, PixelPalette.Ink, PixelShape),
+            )
+            Text(
+              text = "J1IT",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 18.sp,
+            )
+          }
         },
         actions = {
           TextButton(onClick = { showPlacesSheet = true }) {
@@ -263,7 +285,7 @@ fun WheelScreen(
           }
           .background(PixelPalette.Gold, PixelShape)
           .border(2.dp, PixelPalette.Ink, PixelShape)
-          .clickable { showSheetDialog = true },
+          .clickable { showAddPlaceDialog = true },
         contentAlignment = Alignment.Center,
       ) {
         Text(
@@ -276,49 +298,99 @@ fun WheelScreen(
       }
     },
   ) { innerPadding ->
-    Column(
+    Box(
       modifier = Modifier
         .fillMaxSize()
         .padding(innerPadding)
-        .verticalScroll(rememberScrollState())
-        .padding(horizontal = 16.dp, vertical = 10.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        PixelButton(
-          text = if (uiState.isImportingSheet) "ĐANG TẢI..." else "CẬP NHẬT",
-          onClick = { viewModel.importSheet(uiState.sheetUrl) },
-          enabled = !uiState.isImportingSheet,
-          modifier = Modifier.weight(1f),
-          containerColor = PixelPalette.Gold,
-          fontSize = 11.sp,
-        )
-        PixelButton(
-          text = "ĐỔI SHEET",
-          onClick = { showSheetDialog = true },
-          modifier = Modifier.weight(1f),
-          containerColor = PixelPalette.Surface,
-          fontSize = 11.sp,
-        )
-        PixelButton(
-          text = "LÀM MỚI",
-          onClick = {
-            if (!uiState.isSpinning) {
-              viewModel.resetWheel()
-              scope.launch { rotation.animateTo(0f, tween(350)) }
+        .drawBehind {
+          // Subtle retro pixel dot-grid texture across the background.
+          val step = 20.dp.toPx()
+          val dotColor = PixelPalette.Ink.copy(alpha = 0.06f)
+          var x = step / 2f
+          while (x < size.width) {
+            var y = step / 2f
+            while (y < size.height) {
+              drawRect(color = dotColor, topLeft = Offset(x, y), size = Size(3f, 3f))
+              y += step
             }
-          },
-          enabled = !uiState.isSpinning,
-          modifier = Modifier.weight(1f),
-          containerColor = PixelPalette.Teal,
-          contentColor = Color.White,
-          fontSize = 11.sp,
-        )
-      }
+            x += step
+          }
+        },
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          PixelButton(
+            text = if (uiState.isImportingSheet) "ĐANG TẢI..." else "↻ CẬP NHẬT",
+            onClick = { viewModel.importSheet(uiState.sheetUrl) },
+            enabled = !uiState.isImportingSheet,
+            modifier = Modifier.weight(1f),
+            containerColor = PixelPalette.Gold,
+            fontSize = 11.sp,
+          )
+          PixelButton(
+            text = "✎ ĐỔI SHEET",
+            onClick = { showSheetDialog = true },
+            modifier = Modifier.weight(1f),
+            containerColor = PixelPalette.Surface,
+            fontSize = 11.sp,
+          )
+          PixelButton(
+            text = "↺ LÀM MỚI",
+            onClick = {
+              if (!uiState.isSpinning) {
+                viewModel.resetWheel()
+                scope.launch { rotation.animateTo(0f, tween(350)) }
+              }
+            },
+            enabled = !uiState.isSpinning,
+            modifier = Modifier.weight(1f),
+            containerColor = PixelPalette.Teal,
+            contentColor = Color.White,
+            fontSize = 11.sp,
+          )
+        }
+
+        uiState.lastNavigatedPlace?.let { navPlace ->
+          PixelPanel(
+            modifier = Modifier.fillMaxWidth(),
+            backgroundColor = Color(0xFFD8F3DC),
+            shadowOffset = 2.dp,
+            contentPadding = PaddingValues(10.dp),
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "Bạn vừa mở chỉ đường tới \"${navPlace.name}\". Bạn đã đến ăn chưa?",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = PixelPalette.Ink,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PixelChip(
+                  label = "Đã đến ✓",
+                  selected = true,
+                  selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+                  onClick = viewModel::confirmLastNavigatedVisited,
+                )
+                PixelChip(
+                  label = "Chưa / Đổi ý",
+                  selected = false,
+                  onClick = viewModel::dismissLastNavigated,
+                )
+              }
+            }
+          }
+        }
 
       WheelFilterPanel(
         selectedCategory = uiState.selectedCategory,
@@ -326,9 +398,11 @@ fun WheelScreen(
         onlyUnvisited = uiState.onlyUnvisited,
         hasRealGps = uiState.hasRealGps,
         isLocating = uiState.isLocating,
+        soundEnabled = uiState.soundEnabled,
         onSelectCategory = viewModel::setCategory,
         onSelectRadius = viewModel::setRadiusKm,
         onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
+        onToggleSound = viewModel::toggleSound,
         onRefreshGps = {
           if (LocationHelper.hasLocationPermission(context)) {
             viewModel.refreshGpsLocation()
@@ -363,7 +437,11 @@ fun WheelScreen(
         candidates = uiState.candidates,
         rotationDegrees = rotation.value,
         isSpinning = uiState.isSpinning,
-        onSpinClick = viewModel::spin,
+        onSpinClick = {
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          SoundFeedback.playSpinStart(uiState.soundEnabled)
+          viewModel.spin()
+        },
       )
 
       if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
@@ -393,21 +471,35 @@ fun WheelScreen(
         }
       }
 
-      Spacer(modifier = Modifier.height(72.dp))
+        Spacer(modifier = Modifier.height(72.dp))
+      }
     }
   }
 
   // Pop-up "ĂN" / "KHÔNG ĂN" when the wheel stops spinning.
   val result = uiState.pickedCandidate
   if (result != null && !uiState.isSpinning && activeReaction == null) {
-    Dialog(onDismissRequest = { activeReaction = ReactionType.DISAPPOINTED }) {
+    Dialog(
+      onDismissRequest = {
+        SoundFeedback.playDisappointed(uiState.soundEnabled)
+        activeReaction = ReactionType.DISAPPOINTED
+      },
+    ) {
       EatOrSkipPopup(
         candidate = result,
-        onSkip = { activeReaction = ReactionType.DISAPPOINTED },
+        onSkip = {
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          SoundFeedback.playDisappointed(uiState.soundEnabled)
+          activeReaction = ReactionType.DISAPPOINTED
+        },
         onEat = {
+          haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+          SoundFeedback.playCelebrate(uiState.soundEnabled)
+          viewModel.onOpenedMapsForPlace(result.place)
           pendingEatPlace = result.place
           activeReaction = ReactionType.CELEBRATE
         },
+        onShare = { sharePlaceText(context, result.place) },
         onOpenUrl = { url -> openExternalUrl(context, url) },
       )
     }
@@ -422,10 +514,15 @@ fun WheelScreen(
       onDismissRequest = { showPlacesSheet = false },
       containerColor = PixelPalette.Background,
     ) {
-      val shownPlaces = when (listCategoryFilter) {
-        null -> uiState.allPlaces
-        else -> uiState.allPlaces.filter { it.category == listCategoryFilter }
-      }
+      val query = listSearchQuery.trim().lowercase()
+      val shownPlaces = uiState.allPlaces
+        .filter { listCategoryFilter == null || it.category == listCategoryFilter }
+        .filter {
+          query.isEmpty() ||
+            it.name.lowercase().contains(query) ||
+            it.address.lowercase().contains(query) ||
+            it.notes.orEmpty().lowercase().contains(query)
+        }
       Column(
         modifier = Modifier
           .fillMaxWidth()
@@ -437,6 +534,14 @@ fun WheelScreen(
           fontWeight = FontWeight.ExtraBold,
           fontSize = 16.sp,
           color = PixelPalette.Ink,
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedTextField(
+          value = listSearchQuery,
+          onValueChange = { listSearchQuery = it },
+          label = { Text("Tìm tên quán, món ăn, địa chỉ...") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
         )
         Spacer(modifier = Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -460,16 +565,32 @@ fun WheelScreen(
         LazyColumn(
           modifier = Modifier
             .fillMaxWidth()
-            .height(380.dp),
+            .height(360.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
           items(shownPlaces, key = { it.id }) { place ->
-            SavedPlaceRow(place = place, onDelete = { viewModel.deletePlace(place.id) })
+            val isVisited = place.notes.orEmpty().contains("Đã đến", ignoreCase = true)
+            SavedPlaceRow(
+              place = place,
+              isVisited = isVisited,
+              onToggleVisited = { viewModel.setPlaceVisited(place.id, !isVisited) },
+              onDelete = { viewModel.deletePlace(place.id) },
+            )
           }
         }
         Spacer(modifier = Modifier.height(16.dp))
       }
     }
+  }
+
+  if (showAddPlaceDialog) {
+    AddPlaceManualDialog(
+      onDismiss = { showAddPlaceDialog = false },
+      onAdd = { name, addr, cat, review, dish ->
+        viewModel.addPlaceManual(name, addr, cat, review, dish)
+        showAddPlaceDialog = false
+      },
+    )
   }
 
   if (showSheetDialog) {
@@ -527,9 +648,11 @@ private fun WheelFilterPanel(
   onlyUnvisited: Boolean,
   hasRealGps: Boolean,
   isLocating: Boolean,
+  soundEnabled: Boolean,
   onSelectCategory: (PlaceCategory?) -> Unit,
   onSelectRadius: (Double) -> Unit,
   onToggleUnvisited: () -> Unit,
+  onToggleSound: () -> Unit,
   onRefreshGps: () -> Unit,
 ) {
   PixelPanel(
@@ -568,6 +691,12 @@ private fun WheelFilterPanel(
           selected = onlyUnvisited,
           onClick = onToggleUnvisited,
           selectedColor = PixelPalette.Coral.copy(alpha = 0.35f),
+        )
+        PixelChip(
+          label = if (soundEnabled) "Âm: Bật" else "Âm: Tắt",
+          selected = soundEnabled,
+          onClick = onToggleSound,
+          selectedColor = PixelPalette.Purple.copy(alpha = 0.25f),
         )
       }
 
@@ -609,8 +738,16 @@ private fun LuckyWheelWithCenterButton(
 ) {
   val textMeasurer = rememberTextMeasurer()
   val canSpin = !isSpinning && candidates.isNotEmpty()
-  val fontSize = if (candidates.size > 18) 8.sp else 10.sp
-  val maxChars = if (candidates.size > 18) 9 else 11
+  val fontSize = when {
+    candidates.size > 28 -> 7.sp
+    candidates.size > 18 -> 8.sp
+    else -> 10.sp
+  }
+  val maxChars = when {
+    candidates.size > 28 -> 8
+    candidates.size > 18 -> 9
+    else -> 11
+  }
 
   // Pre-measure slice labels once per candidate list so 60fps rotation stays GPU-bound.
   val measuredLabels = remember(candidates, fontSize, maxChars) {
@@ -646,8 +783,22 @@ private fun LuckyWheelWithCenterButton(
       val radius = diameter / 2f
       val center = Offset(size.width / 2f, size.height / 2f)
 
-      drawCircle(color = PixelPalette.Ink, radius = radius + 8f, center = center)
-      drawCircle(color = PixelPalette.Gold, radius = radius + 4f, center = center)
+      drawCircle(color = PixelPalette.Ink, radius = radius + 11f, center = center)
+      drawCircle(color = PixelPalette.Gold, radius = radius + 7f, center = center)
+      drawCircle(color = PixelPalette.Ink, radius = radius + 2f, center = center)
+
+      // Arcade pixel rim lights around the bezel.
+      val rimRadius = radius + 4.5f
+      for (i in 0 until 16) {
+        val angleRad = Math.toRadians(i * 22.5)
+        val rx = center.x + (rimRadius * cos(angleRad)).toFloat()
+        val ry = center.y + (rimRadius * sin(angleRad)).toFloat()
+        drawCircle(
+          color = if (i % 2 == 0) Color.White else PixelPalette.Coral,
+          radius = 3.2f,
+          center = Offset(rx, ry),
+        )
+      }
 
       if (candidates.isEmpty()) {
         drawArc(
@@ -740,6 +891,7 @@ private fun EatOrSkipPopup(
   candidate: WheelCandidate,
   onSkip: () -> Unit,
   onEat: () -> Unit,
+  onShare: () -> Unit,
   onOpenUrl: (String) -> Unit,
 ) {
   val kindLabel = if (candidate.place.category == PlaceCategory.HANGOUT) "Quán nước" else "Quán ăn"
@@ -755,6 +907,22 @@ private fun EatOrSkipPopup(
     contentPadding = PaddingValues(16.dp),
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .background(PixelPalette.Gold, PixelShape)
+          .border(2.dp, PixelPalette.Ink, PixelShape)
+          .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(
+          text = "★ CHỐT QUÁN NÀY NHÉ! ★",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 11.sp,
+          color = PixelPalette.Ink,
+        )
+      }
       Text(
         text = "$kindLabel$distanceLabel",
         fontFamily = FontFamily.Monospace,
@@ -784,31 +952,40 @@ private fun EatOrSkipPopup(
         )
       }
 
-      candidate.place.tiktokUrl?.let { rawReview ->
-        val isHttpUrl = rawReview.startsWith("http://") || rawReview.startsWith("https://")
-        val targetUrl = if (isHttpUrl) {
-          rawReview
-        } else {
-          "https://www.tiktok.com/search?q=${Uri.encode("${candidate.place.name} ${candidate.place.address}")}"
-        }
-        val label = if (isHttpUrl) "Mở Link Review ↗" else "Tìm Review ($rawReview) ↗"
-        PixelChip(
-          label = label,
-          selected = true,
-          selectedColor = PixelPalette.Gold.copy(alpha = 0.65f),
-          onClick = { onOpenUrl(targetUrl) },
-        )
-        if (isHttpUrl) {
-          Text(
-            text = rawReview,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            color = PixelPalette.Blue,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.clickable { onOpenUrl(targetUrl) },
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        candidate.place.tiktokUrl?.let { rawReview ->
+          val isHttpUrl = rawReview.startsWith("http://") || rawReview.startsWith("https://")
+          val targetUrl = if (isHttpUrl) {
+            rawReview
+          } else {
+            "https://www.tiktok.com/search?q=${Uri.encode("${candidate.place.name} ${candidate.place.address}")}"
+          }
+          val label = if (isHttpUrl) "Link Review ↗" else "Tìm Review ↗"
+          PixelChip(
+            label = label,
+            selected = true,
+            selectedColor = PixelPalette.Gold.copy(alpha = 0.65f),
+            onClick = { onOpenUrl(targetUrl) },
           )
         }
+        PixelChip(
+          label = "Chia sẻ ↗",
+          selected = false,
+          onClick = onShare,
+        )
+      }
+      candidate.place.tiktokUrl?.takeIf {
+        it.startsWith("http://") || it.startsWith("https://")
+      }?.let { httpUrl ->
+        Text(
+          text = httpUrl,
+          fontFamily = FontFamily.Monospace,
+          fontSize = 10.sp,
+          color = PixelPalette.Blue,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.clickable { onOpenUrl(httpUrl) },
+        )
       }
 
       Spacer(modifier = Modifier.height(4.dp))
@@ -909,6 +1086,8 @@ private fun ReactionOverlay(type: ReactionType) {
 @Composable
 private fun SavedPlaceRow(
   place: Place,
+  isVisited: Boolean,
+  onToggleVisited: () -> Unit,
   onDelete: () -> Unit,
 ) {
   val kind = if (place.category == PlaceCategory.HANGOUT) "Quán nước" else "Quán ăn"
@@ -949,17 +1128,97 @@ private fun SavedPlaceRow(
           )
         }
       }
-      Spacer(modifier = Modifier.width(8.dp))
-      TextButton(onClick = onDelete) {
-        Text(
-          text = "XÓA",
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.Bold,
-          color = PixelPalette.Coral,
+      Spacer(modifier = Modifier.width(6.dp))
+      Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        PixelChip(
+          label = if (isVisited) "Đã đến ✓" else "Chưa đi",
+          selected = isVisited,
+          selectedColor = Color(0xFFB7E4C7),
+          onClick = onToggleVisited,
         )
+        TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+          Text(
+            text = "XÓA",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            color = PixelPalette.Coral,
+          )
+        }
       }
     }
   }
+}
+
+@Composable
+private fun AddPlaceManualDialog(
+  onDismiss: () -> Unit,
+  onAdd: (String, String, PlaceCategory, String?, String?) -> Unit,
+) {
+  var name by remember { mutableStateOf("") }
+  var address by remember { mutableStateOf("") }
+  var dish by remember { mutableStateOf("") }
+  var reviewUrl by remember { mutableStateOf("") }
+  var category by remember { mutableStateOf(PlaceCategory.FOOD) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Thêm quán mới") },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = name,
+          onValueChange = { name = it },
+          label = { Text("Tên quán *") },
+          singleLine = true,
+        )
+        OutlinedTextField(
+          value = address,
+          onValueChange = { address = it },
+          label = { Text("Địa chỉ *") },
+          singleLine = true,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          PixelChip(
+            label = "Quán ăn",
+            selected = category == PlaceCategory.FOOD,
+            onClick = { category = PlaceCategory.FOOD },
+          )
+          PixelChip(
+            label = "Quán nước",
+            selected = category == PlaceCategory.HANGOUT,
+            onClick = { category = PlaceCategory.HANGOUT },
+          )
+        }
+        OutlinedTextField(
+          value = dish,
+          onValueChange = { dish = it },
+          label = { Text("Món ăn / ghi chú (tùy chọn)") },
+          singleLine = true,
+        )
+        OutlinedTextField(
+          value = reviewUrl,
+          onValueChange = { reviewUrl = it },
+          label = { Text("Link review TikTok/FB (tùy chọn)") },
+          singleLine = true,
+        )
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = { onAdd(name, address, category, reviewUrl, dish) },
+        enabled = name.isNotBlank() && address.isNotBlank(),
+      ) {
+        Text("Lưu")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Hủy") }
+    },
+  )
 }
 
 @Composable
@@ -1109,5 +1368,20 @@ private fun openGoogleMapsDirections(context: Context, place: Place): String? {
 private fun openExternalUrl(context: Context, url: String) {
   runCatching {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+  }
+}
+
+private fun sharePlaceText(context: Context, place: Place) {
+  val reviewLine = place.tiktokUrl
+    ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+    ?.let { "\nReview: $it" }
+    .orEmpty()
+  val text = "Hôm nay đi ${place.name}!\nĐịa chỉ: ${place.address}$reviewLine"
+  val intent = Intent(Intent.ACTION_SEND).apply {
+    type = "text/plain"
+    putExtra(Intent.EXTRA_TEXT, text)
+  }
+  runCatching {
+    context.startActivity(Intent.createChooser(intent, "Chia sẻ địa điểm"))
   }
 }

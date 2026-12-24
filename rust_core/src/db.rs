@@ -287,6 +287,45 @@ pub fn update_place_coords(
     Ok(())
 }
 
+/// Marks or unmarks a place as visited in its notes so the "Chưa đi" filter stays accurate.
+pub fn set_place_visited(conn: &Connection, id: &str, visited: bool) -> Result<(), J1itError> {
+    let existing: Option<String> = conn
+        .query_row("SELECT notes FROM places WHERE id = ?1", params![id], |row| {
+            row.get(0)
+        })
+        .ok()
+        .flatten();
+
+    let base = existing
+        .unwrap_or_default()
+        .replace("Vẫn chưa đi • ", "")
+        .replace(" • Vẫn chưa đi", "")
+        .replace("Vẫn chưa đi", "")
+        .replace("Đã đến • ", "")
+        .replace(" • Đã đến", "")
+        .replace("Đã đến", "")
+        .trim()
+        .to_string();
+
+    let updated_notes: Option<String> = if visited {
+        Some(if base.is_empty() {
+            "Đã đến".to_string()
+        } else {
+            format!("{base} • Đã đến")
+        })
+    } else if base.is_empty() {
+        None
+    } else {
+        Some(base)
+    };
+
+    conn.execute(
+        "UPDATE places SET notes = ?2, sync_status = 'pending', updated_at = ?3 WHERE id = ?1",
+        params![id, updated_notes, now_unix_ms()],
+    )?;
+    Ok(())
+}
+
 /// Merges cloud-synced places into local SQLite without overwriting pending local edits.
 pub fn upsert_synced_places(conn: &mut Connection, places: &[Place]) -> Result<u32, J1itError> {
     let tx = conn.transaction()?;
