@@ -9,18 +9,25 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -481,7 +488,14 @@ private fun WheelScreenContent(
           }
         },
     ) {
-      when (activeTab) {
+      AnimatedContent(
+        targetState = activeTab,
+        transitionSpec = {
+          (fadeIn(tween(180)) togetherWith fadeOut(tween(140)))
+        },
+        label = "bottomTabSwitch",
+      ) { tab ->
+        when (tab) {
         BottomNavTab.WHEEL -> {
           Column(
             modifier = Modifier
@@ -581,7 +595,7 @@ private fun WheelScreenContent(
 
             LuckyWheelWithCenterButton(
               candidates = uiState.candidates,
-              rotationDegrees = rotation.value,
+              rotationProvider = { rotation.value },
               isSpinning = uiState.isSpinning,
               onSpinClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -684,6 +698,7 @@ private fun WheelScreenContent(
             onSignOut = viewModel::signOut,
           )
         }
+      }
       }
     }
   }
@@ -890,7 +905,7 @@ private fun WheelFilterPanel(
 @Composable
 private fun LuckyWheelWithCenterButton(
   candidates: List<WheelCandidate>,
-  rotationDegrees: Float,
+  rotationProvider: () -> Float,
   isSpinning: Boolean,
   onSpinClick: () -> Unit,
 ) {
@@ -936,15 +951,6 @@ private fun LuckyWheelWithCenterButton(
     label = "quayScale",
   )
 
-  val ledPhase = ((rotationDegrees / 18f).toInt()) % 2
-  val pointerTilt = if (isSpinning) {
-    val slice = if (candidates.isNotEmpty()) 360f / candidates.size else 30f
-    val mod = ((rotationDegrees % slice) + slice) % slice
-    if (mod < slice * 0.25f) -10f else 0f
-  } else {
-    0f
-  }
-
   Box(
     modifier = Modifier.size(310.dp),
     contentAlignment = Alignment.Center,
@@ -952,8 +958,10 @@ private fun LuckyWheelWithCenterButton(
     Canvas(
       modifier = Modifier
         .fillMaxSize()
-        .graphicsLayer { rotationZ = rotationDegrees },
+        .graphicsLayer { rotationZ = rotationProvider() },
     ) {
+      val deg = rotationProvider()
+      val ledPhase = ((deg / 18f).toInt()) % 2
       val diameter = size.minDimension - 22f
       val topLeft = Offset((size.width - diameter) / 2f, (size.height - diameter) / 2f)
       val arcSize = Size(diameter, diameter)
@@ -1024,7 +1032,15 @@ private fun LuckyWheelWithCenterButton(
     Canvas(
       modifier = Modifier
         .fillMaxSize()
-        .graphicsLayer { rotationZ = pointerTilt },
+        .graphicsLayer {
+          rotationZ = if (isSpinning && candidates.isNotEmpty()) {
+            val slice = 360f / candidates.size
+            val mod = ((rotationProvider() % slice) + slice) % slice
+            if (mod < slice * 0.25f) -10f else 0f
+          } else {
+            0f
+          }
+        },
     ) {
       val cx = size.width / 2f
       val pointer = Path().apply {
@@ -1089,11 +1105,63 @@ private fun EatOrSkipPopup(
     ""
   }
 
-  PixelPanel(
-    modifier = Modifier.fillMaxWidth(),
-    backgroundColor = colors.cardBg,
-    contentPadding = PaddingValues(16.dp),
+  val popScale = remember { Animatable(0.72f) }
+  val burstProgress = remember { Animatable(0f) }
+  LaunchedEffect(candidate.place.id) {
+    popScale.snapTo(0.72f)
+    burstProgress.snapTo(0f)
+    launch {
+      popScale.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(
+          dampingRatio = Spring.DampingRatioMediumBouncy,
+          stiffness = Spring.StiffnessMediumLow,
+        ),
+      )
+    }
+    launch {
+      burstProgress.animateTo(1f, animationSpec = tween(durationMillis = 700))
+    }
+  }
+
+  val burstParticles = remember(candidate.place.id) {
+    List(18) { idx ->
+      val angle = (idx * 20.0) * Math.PI / 180.0
+      Triple(cos(angle).toFloat(), sin(angle).toFloat(), WheelSliceColors[idx % WheelSliceColors.size])
+    }
+  }
+
+  Box(
+    modifier = Modifier
+      .fillMaxWidth()
+      .graphicsLayer {
+        scaleX = popScale.value
+        scaleY = popScale.value
+      },
+    contentAlignment = Alignment.Center,
   ) {
+    Canvas(modifier = Modifier.matchParentSize()) {
+      val t = burstProgress.value
+      if (t < 0.98f) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val dist = t * (size.minDimension * 0.65f)
+        val alpha = (1f - t).coerceIn(0f, 1f)
+        burstParticles.forEach { (dx, dy, col) ->
+          drawRect(
+            color = col.copy(alpha = alpha),
+            topLeft = Offset(cx + dx * dist - 5f, cy + dy * dist - 5f),
+            size = Size(10f, 10f),
+          )
+        }
+      }
+    }
+
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.cardBg,
+      contentPadding = PaddingValues(16.dp),
+    ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Box(
         modifier = Modifier
@@ -1235,6 +1303,7 @@ private fun EatOrSkipPopup(
         )
       }
     }
+  }
   }
 }
 
@@ -2103,6 +2172,7 @@ private fun PixelBottomNavBar(
   onSelectTab: (BottomNavTab) -> Unit,
 ) {
   val colors = LocalPixelColors.current
+  val haptic = LocalHapticFeedback.current
   val items = listOf(
     Triple(BottomNavTab.COMBO, "🗺️", "Combo"),
     Triple(BottomNavTab.PLACES, "📋", "Quán($placeCount)"),
@@ -2123,6 +2193,17 @@ private fun PixelBottomNavBar(
     items.forEach { (tab, icon, label) ->
       val isCenter = tab == BottomNavTab.WHEEL
       val selected = activeTab == tab
+      val interactionSource = remember { MutableInteractionSource() }
+      val isPressed by interactionSource.collectIsPressedAsState()
+      val pressScale by animateFloatAsState(
+        targetValue = when {
+          isPressed -> 0.90f
+          selected -> 1.03f
+          else -> 1f
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "navTabScale",
+      )
       val bg = when {
         isCenter && selected -> colors.gold
         isCenter -> colors.gold.copy(alpha = 0.65f)
@@ -2135,13 +2216,23 @@ private fun PixelBottomNavBar(
         modifier = Modifier
           .weight(if (isCenter) 1.25f else 1f)
           .height(if (isCenter) 52.dp else 46.dp)
+          .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+          }
           .drawBehind {
             val offset = if (selected) 2.dp.toPx() else 1.5.dp.toPx()
             drawRect(color = colors.border, topLeft = Offset(offset, offset), size = size)
           }
           .background(bg, PixelShape)
           .border(if (selected) 2.dp else 1.5.dp, colors.border, PixelShape)
-          .clickable { onSelectTab(tab) }
+          .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+          ) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSelectTab(tab)
+          }
           .padding(horizontal = 2.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
       ) {

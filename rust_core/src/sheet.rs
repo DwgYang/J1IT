@@ -20,8 +20,9 @@ pub fn parse_sheet_csv(csv_text: &str) -> Vec<NewPlace> {
             "tag",
             "loai",
             "khong gian",
-            "gia",
-            "gio",
+            "muc gia",
+            "gia tien",
+            "khung gio",
         ],
     );
     let idx_addr = find_col(&headers, &["dia chi", "address", "location"]);
@@ -80,7 +81,9 @@ pub fn parse_sheet_csv(csv_text: &str) -> Vec<NewPlace> {
             note_parts.push(format!("Món: {d}"));
         }
         if let Some(t) = tag {
-            note_parts.push(format!("Tag: {t}"));
+            if !t.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',') {
+                note_parts.push(format!("Tag: {t}"));
+            }
         }
         if let Some(r) = rating {
             if r != "0" {

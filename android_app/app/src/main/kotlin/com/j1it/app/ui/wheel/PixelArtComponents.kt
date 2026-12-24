@@ -3,7 +3,9 @@ package com.j1it.app.ui.wheel
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -40,7 +42,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -136,6 +140,7 @@ fun PixelButton(
   contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
 ) {
   val colors = LocalPixelColors.current
+  val haptic = LocalHapticFeedback.current
   val interactionSource = remember { MutableInteractionSource() }
   val isPressed by interactionSource.collectIsPressedAsState()
   val pressShift by animateFloatAsState(
@@ -167,7 +172,10 @@ fun PixelButton(
         interactionSource = interactionSource,
         indication = null,
         enabled = enabled,
-        onClick = onClick,
+        onClick = {
+          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+          onClick()
+        },
       )
       .padding(contentPadding),
     contentAlignment = Alignment.Center,
@@ -195,6 +203,14 @@ fun PixelChip(
   contentPadding: PaddingValues = PaddingValues(horizontal = 7.dp, vertical = 5.dp),
 ) {
   val colors = LocalPixelColors.current
+  val haptic = LocalHapticFeedback.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val scale by animateFloatAsState(
+    targetValue = if (isPressed) 0.94f else 1f,
+    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+    label = "chipScale",
+  )
   val textColor = if (selected && selectedColor == PixelPalette.Gold) {
     Color(0xFF232230)
   } else {
@@ -202,8 +218,15 @@ fun PixelChip(
   }
 
   Surface(
-    onClick = onClick,
-    modifier = modifier,
+    onClick = {
+      haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+      onClick()
+    },
+    interactionSource = interactionSource,
+    modifier = modifier.graphicsLayer {
+      scaleX = scale
+      scaleY = scale
+    },
     shape = PixelShape,
     color = if (selected) selectedColor else colors.surface,
     border = BorderStroke(1.5.dp, colors.border),
@@ -265,9 +288,15 @@ fun PixelDialogWindow(
   content: @Composable ColumnScope.() -> Unit,
 ) {
   val colors = LocalPixelColors.current
-  val anim = remember { Animatable(0.88f) }
+  val anim = remember { Animatable(0.84f) }
   LaunchedEffect(Unit) {
-    anim.animateTo(1f, animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing))
+    anim.animateTo(
+      targetValue = 1f,
+      animationSpec = spring(
+        dampingRatio = Spring.DampingRatioMediumBouncy,
+        stiffness = Spring.StiffnessMediumLow,
+      ),
+    )
   }
 
   Dialog(

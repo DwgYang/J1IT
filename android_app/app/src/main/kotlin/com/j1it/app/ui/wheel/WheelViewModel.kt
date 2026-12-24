@@ -118,8 +118,12 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     viewModelScope.launch {
-      refreshGpsInternal()
       loadInitialOrImportSheet(savedSheet)
+    }
+    viewModelScope.launch {
+      refreshGpsInternal()
+      refreshData()
+      startBackgroundGeocoding()
     }
   }
 
@@ -906,7 +910,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
       ?.substringAfter(":")
       ?.split(",", ";", "/")
       ?.map { it.trim() }
-      ?.filter { it.isNotEmpty() }
+      ?.filter { it.isNotEmpty() && !it.all { ch -> ch.isDigit() || ch == '.' || ch == ',' } }
       .orEmpty()
     if (explicit.isNotEmpty()) return explicit
 
