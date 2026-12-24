@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -30,33 +31,57 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/**
- * Retro pixel-art color palette. Replace or extend with custom sprite textures in `res/drawable-nodpi/`.
- */
+data class PixelThemeColors(
+  val background: Color,
+  val surface: Color,
+  val cardBg: Color,
+  val ink: Color,
+  val border: Color,
+  val muted: Color,
+  val gold: Color = Color(0xFFFFCA3A),
+  val coral: Color = Color(0xFFFF595E),
+  val teal: Color = Color(0xFF2A9D8F),
+  val blue: Color = Color(0xFF1982C4),
+  val purple: Color = Color(0xFF6A4C93),
+  val orange: Color = Color(0xFFF77F00),
+)
+
+val LightPixelColors = PixelThemeColors(
+  background = Color(0xFFFFF6E5),
+  surface = Color(0xFFFFFFFF),
+  cardBg = Color(0xFFFFEFC8),
+  ink = Color(0xFF232230),
+  border = Color(0xFF232230),
+  muted = Color(0xFF6D6875),
+)
+
+val DarkPixelColors = PixelThemeColors(
+  background = Color(0xFF181825),
+  surface = Color(0xFF26263A),
+  cardBg = Color(0xFF2E2E44),
+  ink = Color(0xFFFFF6E5),
+  border = Color(0xFF11111B),
+  muted = Color(0xFFA6ADC8),
+)
+
+val LocalPixelColors = compositionLocalOf { LightPixelColors }
+
 object PixelPalette {
-  val Background = Color(0xFFFFF6E5)
-  val Surface = Color(0xFFFFFFFF)
-  val CardBg = Color(0xFFFFEFC8)
-  val Ink = Color(0xFF232230)
   val Gold = Color(0xFFFFCA3A)
   val Coral = Color(0xFFFF595E)
   val Teal = Color(0xFF2A9D8F)
   val Blue = Color(0xFF1982C4)
   val Purple = Color(0xFF6A4C93)
   val Orange = Color(0xFFF77F00)
-  val Muted = Color(0xFF6D6875)
 }
 
 val PixelShape = RoundedCornerShape(3.dp)
 
-/**
- * Crisp pixel-art container with solid ink border and hard-edged 3dp pixel drop-shadow.
- */
 @Composable
 fun PixelPanel(
   modifier: Modifier = Modifier,
-  backgroundColor: Color = PixelPalette.Surface,
-  borderColor: Color = PixelPalette.Ink,
+  backgroundColor: Color = LocalPixelColors.current.surface,
+  borderColor: Color = LocalPixelColors.current.border,
   shadowOffset: Dp = 3.dp,
   contentPadding: PaddingValues = PaddingValues(12.dp),
   content: @Composable BoxScope.() -> Unit,
@@ -78,9 +103,6 @@ fun PixelPanel(
   )
 }
 
-/**
- * Retro pixel-art button with tactile border and hard shadow.
- */
 @Composable
 fun PixelButton(
   text: String,
@@ -88,25 +110,26 @@ fun PixelButton(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
   containerColor: Color = PixelPalette.Gold,
-  contentColor: Color = PixelPalette.Ink,
+  contentColor: Color = Color(0xFF232230),
   fontSize: TextUnit = 12.sp,
   contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
 ) {
-  val bg = if (enabled) containerColor else Color(0xFFDAD5C9)
-  val fg = if (enabled) contentColor else PixelPalette.Muted
+  val colors = LocalPixelColors.current
+  val bg = if (enabled) containerColor else colors.muted.copy(alpha = 0.35f)
+  val fg = if (enabled) contentColor else colors.muted
 
   Box(
     modifier = modifier
       .drawBehind {
         val offsetPx = 2.5.dp.toPx()
         drawRect(
-          color = PixelPalette.Ink,
+          color = colors.border,
           topLeft = Offset(offsetPx, offsetPx),
           size = size,
         )
       }
       .background(bg, PixelShape)
-      .border(2.dp, PixelPalette.Ink, PixelShape)
+      .border(2.dp, colors.border, PixelShape)
       .clickable(enabled = enabled, onClick = onClick)
       .padding(contentPadding),
     contentAlignment = Alignment.Center,
@@ -123,9 +146,6 @@ fun PixelButton(
   }
 }
 
-/**
- * Compact pixel-art filter chip.
- */
 @Composable
 fun PixelChip(
   label: String,
@@ -136,12 +156,19 @@ fun PixelChip(
   fontSize: TextUnit = 11.sp,
   contentPadding: PaddingValues = PaddingValues(horizontal = 7.dp, vertical = 5.dp),
 ) {
+  val colors = LocalPixelColors.current
+  val textColor = if (selected && selectedColor == PixelPalette.Gold) {
+    Color(0xFF232230)
+  } else {
+    colors.ink
+  }
+
   Surface(
     onClick = onClick,
     modifier = modifier,
     shape = PixelShape,
-    color = if (selected) selectedColor else PixelPalette.Surface,
-    border = BorderStroke(1.5.dp, PixelPalette.Ink),
+    color = if (selected) selectedColor else colors.surface,
+    border = BorderStroke(1.5.dp, colors.border),
   ) {
     Box(
       modifier = Modifier.padding(contentPadding),
@@ -149,7 +176,7 @@ fun PixelChip(
     ) {
       Text(
         text = label,
-        color = PixelPalette.Ink,
+        color = textColor,
         fontFamily = FontFamily.Monospace,
         fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
         fontSize = fontSize,
@@ -160,10 +187,6 @@ fun PixelChip(
   }
 }
 
-/**
- * Renders hand-drawn pixel-art PNG textures from `res/drawable-nodpi/` using nearest-neighbor
- * (`FilterQuality.None`) so pixel edges stay razor-sharp without blurry interpolation.
- */
 @Composable
 fun PixelSprite(
   @DrawableRes resId: Int,

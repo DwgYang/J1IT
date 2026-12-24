@@ -16,6 +16,8 @@ import com.j1it.app.sync.AuthPrefs
 import com.j1it.app.sync.DriveAuthOutcome
 import com.j1it.app.sync.GoogleAuthHelper
 import com.j1it.app.sync.GoogleDriveBackup
+import com.j1it.app.sync.GoogleSheetWriter
+import com.j1it.app.sync.SheetProfile
 import com.j1it.app.sync.SignedInUser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +33,14 @@ enum class PendingDriveAction {
   RESTORE,
 }
 
+data class PendingSheetAppend(
+  val sheetUrl: String,
+  val name: String,
+  val dish: String,
+  val address: String,
+  val reviewUrl: String,
+)
+
 data class WheelUiState(
   val candidates: List<WheelCandidate> = emptyList(),
   val allPlaces: List<Place> = emptyList(),
@@ -38,6 +48,7 @@ data class WheelUiState(
   val maxRadiusKm: Double = 0.0,
   val onlyUnvisited: Boolean = false,
   val soundEnabled: Boolean = true,
+  val isDarkMode: Boolean = false,
   val excludedIds: List<String> = emptyList(),
   val pickedCandidate: WheelCandidate? = null,
   val pickedIndex: Int? = null,
@@ -49,12 +60,14 @@ data class WheelUiState(
   val hasRealGps: Boolean = false,
   val isLocating: Boolean = false,
   val sheetUrl: String = GoogleSheetClient.DEFAULT_SHEET_URL,
+  val sheetProfiles: List<SheetProfile> = emptyList(),
   val isImportingSheet: Boolean = false,
   val statusMessage: String? = null,
   val currentUser: SignedInUser? = null,
   val isCloudBusy: Boolean = false,
   val authMessage: String? = null,
   val pendingDriveConsent: PendingIntent? = null,
+  val pendingSheetsConsent: PendingIntent? = null,
   val errorMessage: String? = null,
 )
 
@@ -70,16 +83,32 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
 
   private var geocodeJob: Job? = null
   private var pendingDriveAction: PendingDriveAction = PendingDriveAction.UPLOAD
+  private var pendingSheetAppend: PendingSheetAppend? = null
 
   init {
     val savedUser = AuthPrefs.getUser(application)
     val savedSheet = AuthPrefs.getSheetUrl(application)
-    _uiState.update { it.copy(currentUser = savedUser, sheetUrl = savedSheet) }
+    val profiles = AuthPrefs.getSheetProfiles(application)
+    val darkMode = AuthPrefs.isDarkMode(application)
+    _uiState.update {
+      it.copy(
+        currentUser = savedUser,
+        sheetUrl = savedSheet,
+        sheetProfiles = profiles,
+        isDarkMode = darkMode,
+      )
+    }
 
     viewModelScope.launch {
       refreshGpsInternal()
       loadInitialOrImportSheet(savedSheet)
     }
+  }
+
+  fun toggleDarkMode() {
+    val next = !_uiState.value.isDarkMode
+    AuthPrefs.setDarkMode(getApplication(), next)
+    _uiState.update { it.copy(isDarkMode = next) }
   }
 
   fun refreshGpsLocation() {
@@ -123,6 +152,33 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
       refreshData()
       startBackgroundGeocoding()
     }
+  }
+
+  fun addAndSelectSheetProfile(name: String, url: String) {
+    val ctx = getApplication<Application>()
+    val cleanUrl = url.trim()
+    val cleanName = name.trim().ifEmpty { "Sheet ${ _uiState.value.sheetProfiles.size + 1 }" }
+    val existing = _uiState.value.sheetProfiles
+    val updated = if (existing.any { it.url == cleanUrl }) {
+      existing
+    } else {
+      existing + SheetProfile(
+        id = "sheet_${System.currentTimeMillis()}",
+        name = cleanName,
+        url = cleanUrl,
+      )
+    }
+    AuthPrefs.saveSheetProfiles(ctx, updated)
+    _uiState.update { it.copy(sheetProfiles = updated) }
+    importSheet(cleanUrl)
+  }
+
+  fun deleteSheetProfile(id: String) {
+    val ctx = getApplication<Application>()
+    val updated = _uiState.value.sheetProfiles.filterNot { it.id == id }
+    if (updated.isEmpty()) return
+    AuthPrefs.saveSheetProfiles(ctx, updated)
+    _uiState.update { it.copy(sheetProfiles = updated) }
   }
 
   fun importSheet(url: String) {
@@ -176,7 +232,9 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     geocodeJob = viewModelScope.launch(Dispatchers.IO) {
       val ctx = getApplication<Application>()
       val places = runCatching { engine.listPlaces(null) }.getOrNull() ?: return@launch
-      val unresolved = places.filter { kotlin.math.abs(it.latitude) < 0.0001 && kotlin.math.abs(it.longitude) < 0.0001 }
+      val unresolved = places.filter {
+        kotlin.math.abs(it.latitude) < 0.0001 && kotlin.math.abs(it.longitude) < 0.0001
+      }
       if (unresolved.isEmpty()) return@launch
 
       var updatedAny = false
@@ -225,6 +283,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     category: PlaceCategory,
     reviewUrl: String?,
     dishNote: String?,
+    syncToGoogleSheet: Boolean,
   ) {
     val state = _uiState.value
     val ctx = getApplication<Application>()
@@ -252,9 +311,73 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
       }.onSuccess {
         _uiState.update { it.copy(statusMessage = "Đã thêm quán \"$name\" vào vòng quay ✓") }
         refreshData()
+        if (syncToGoogleSheet) {
+          appendRowToActiveSheet(
+            PendingSheetAppend(
+              sheetUrl = state.sheetUrl,
+              name = name,
+              dish = dishNote.orEmpty(),
+              address = address,
+              reviewUrl = reviewUrl.orEmpty(),
+            )
+          )
+        }
       }.onFailure { err ->
         _uiState.update { it.copy(errorMessage = formatError(err)) }
       }
+    }
+  }
+
+  private fun appendRowToActiveSheet(item: PendingSheetAppend) {
+    val ctx = getApplication<Application>()
+    pendingSheetAppend = item
+    viewModelScope.launch {
+      GoogleSheetWriter.authorizeSheets(ctx)
+        .onSuccess { outcome ->
+          when (outcome) {
+            is DriveAuthOutcome.Ready -> executeSheetAppend(outcome.accessToken)
+            is DriveAuthOutcome.NeedsConsent -> {
+              _uiState.update { it.copy(pendingSheetsConsent = outcome.pendingIntent) }
+            }
+          }
+        }
+        .onFailure { err ->
+          _uiState.update { it.copy(statusMessage = "Đã lưu trên máy (chưa ghi Sheet: ${formatError(err)})") }
+        }
+    }
+  }
+
+  fun onSheetsConsentResult(data: Intent?) {
+    _uiState.update { it.copy(pendingSheetsConsent = null) }
+    val ctx = getApplication<Application>()
+    GoogleSheetWriter.extractAccessTokenFromResult(ctx, data)
+      .onSuccess { token ->
+        viewModelScope.launch { executeSheetAppend(token) }
+      }
+      .onFailure { err ->
+        _uiState.update { it.copy(statusMessage = "Chưa ghi được Google Sheet: ${formatError(err)}") }
+      }
+  }
+
+  fun clearSheetsConsent() {
+    pendingSheetAppend = null
+    _uiState.update { it.copy(pendingSheetsConsent = null) }
+  }
+
+  private suspend fun executeSheetAppend(accessToken: String) {
+    val item = pendingSheetAppend ?: return
+    pendingSheetAppend = null
+    GoogleSheetWriter.appendPlaceRow(
+      accessToken = accessToken,
+      sheetUrl = item.sheetUrl,
+      name = item.name,
+      dish = item.dish,
+      address = item.address,
+      reviewUrl = item.reviewUrl,
+    ).onSuccess {
+      _uiState.update { it.copy(statusMessage = "Đã thêm \"${item.name}\" vào máy & Google Sheet ✓") }
+    }.onFailure { err ->
+      _uiState.update { it.copy(statusMessage = "Đã lưu trên máy (${formatError(err)})") }
     }
   }
 
@@ -270,19 +393,28 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     }
   }
 
-  fun onOpenedMapsForPlace(place: Place) {
-    _uiState.update { it.copy(lastNavigatedPlace = place) }
+  fun rateVisitedPlace(id: String, name: String, rating: Int, comment: String) {
+    viewModelScope.launch {
+      runCatching {
+        withContext(Dispatchers.IO) {
+          engine.rateVisitedPlace(id, rating.coerceIn(1, 5).toUByte(), comment)
+        }
+      }.onSuccess {
+        _uiState.update {
+          it.copy(
+            lastNavigatedPlace = null,
+            statusMessage = "Đã đánh giá \"$name\" ($rating/5★) ✓",
+          )
+        }
+        refreshData()
+      }.onFailure { err ->
+        _uiState.update { it.copy(errorMessage = formatError(err)) }
+      }
+    }
   }
 
-  fun confirmLastNavigatedVisited() {
-    val place = _uiState.value.lastNavigatedPlace ?: return
-    _uiState.update {
-      it.copy(
-        lastNavigatedPlace = null,
-        statusMessage = "Đã đánh dấu \"${place.name}\" là Đã đến ✓",
-      )
-    }
-    setPlaceVisited(place.id, true)
+  fun onOpenedMapsForPlace(place: Place) {
+    _uiState.update { it.copy(lastNavigatedPlace = place) }
   }
 
   fun dismissLastNavigated() {

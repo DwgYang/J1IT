@@ -47,10 +47,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,13 +85,13 @@ import com.j1it.app.data.GoogleSheetClient
 import com.j1it.app.rust.Place
 import com.j1it.app.rust.PlaceCategory
 import com.j1it.app.rust.WheelCandidate
+import com.j1it.app.sync.SheetProfile
 import com.j1it.app.sync.SignedInUser
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class ReactionType {
   CELEBRATE,
@@ -104,7 +107,6 @@ private val WheelSliceColors = listOf(
   PixelPalette.Gold,
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WheelScreen(
   sharedLink: String? = null,
@@ -113,6 +115,29 @@ fun WheelScreen(
   viewModel: WheelViewModel = viewModel(),
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+  val pixelColors = if (uiState.isDarkMode) DarkPixelColors else LightPixelColors
+
+  CompositionLocalProvider(LocalPixelColors provides pixelColors) {
+    WheelScreenContent(
+      uiState = uiState,
+      sharedLink = sharedLink,
+      onSharedLinkConsumed = onSharedLinkConsumed,
+      viewModel = viewModel,
+      modifier = modifier,
+    )
+  }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WheelScreenContent(
+  uiState: WheelUiState,
+  sharedLink: String?,
+  onSharedLinkConsumed: () -> Unit,
+  viewModel: WheelViewModel,
+  modifier: Modifier = Modifier,
+) {
+  val colors = LocalPixelColors.current
   val context = LocalContext.current
   val haptic = LocalHapticFeedback.current
 
@@ -121,6 +146,7 @@ fun WheelScreen(
   var showPlacesSheet by remember { mutableStateOf(false) }
   var showAccountDialog by remember { mutableStateOf(false) }
   var showMenu by remember { mutableStateOf(false) }
+  var ratingTargetPlace by remember { mutableStateOf<Place?>(null) }
   var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
   var listSearchQuery by remember { mutableStateOf("") }
   var localAlert by remember { mutableStateOf<String?>(null) }
@@ -145,6 +171,16 @@ fun WheelScreen(
     }
   }
 
+  val sheetsConsentLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartIntentSenderForResult(),
+  ) { res ->
+    if (res.resultCode == Activity.RESULT_OK) {
+      viewModel.onSheetsConsentResult(res.data)
+    } else {
+      viewModel.clearSheetsConsent()
+    }
+  }
+
   LaunchedEffect(Unit) {
     if (!LocationHelper.hasLocationPermission(context)) {
       locationPermissionLauncher.launch(
@@ -160,6 +196,13 @@ fun WheelScreen(
     val pending = uiState.pendingDriveConsent
     if (pending != null) {
       driveConsentLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
+    }
+  }
+
+  LaunchedEffect(uiState.pendingSheetsConsent) {
+    val pending = uiState.pendingSheetsConsent
+    if (pending != null) {
+      sheetsConsentLauncher.launch(IntentSenderRequest.Builder(pending.intentSender).build())
     }
   }
 
@@ -225,20 +268,20 @@ fun WheelScreen(
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
-    containerColor = PixelPalette.Background,
+    containerColor = colors.background,
     topBar = {
       CenterAlignedTopAppBar(
         colors = TopAppBarDefaults.topAppBarColors(
-          containerColor = PixelPalette.CardBg,
-          titleContentColor = PixelPalette.Ink,
+          containerColor = colors.cardBg,
+          titleContentColor = colors.ink,
         ),
         navigationIcon = {
           Box(modifier = Modifier.padding(start = 8.dp)) {
             Box(
               modifier = Modifier
                 .size(36.dp)
-                .background(PixelPalette.Surface, PixelShape)
-                .border(1.5.dp, PixelPalette.Ink, PixelShape)
+                .background(colors.surface, PixelShape)
+                .border(1.5.dp, colors.border, PixelShape)
                 .clickable { showMenu = true },
               contentAlignment = Alignment.Center,
             ) {
@@ -248,7 +291,7 @@ fun WheelScreen(
                     modifier = Modifier
                       .width(16.dp)
                       .height(2.dp)
-                      .background(PixelPalette.Ink),
+                      .background(colors.ink),
                   )
                 }
               }
@@ -258,8 +301,8 @@ fun WheelScreen(
               expanded = showMenu,
               onDismissRequest = { showMenu = false },
               modifier = Modifier
-                .background(PixelPalette.CardBg)
-                .border(2.dp, PixelPalette.Ink, PixelShape),
+                .background(colors.cardBg)
+                .border(2.dp, colors.border, PixelShape),
             ) {
               DropdownMenuItem(
                 text = {
@@ -267,7 +310,7 @@ fun WheelScreen(
                     text = if (uiState.isImportingSheet) "Đang tải Sheet..." else "Cập nhật Sheet",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = PixelPalette.Ink,
+                    color = colors.ink,
                   )
                 },
                 enabled = !uiState.isImportingSheet,
@@ -279,10 +322,10 @@ fun WheelScreen(
               DropdownMenuItem(
                 text = {
                   Text(
-                    text = "Đổi link Sheet",
+                    text = "Quản lý bộ Sheet (${uiState.sheetProfiles.size})",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = PixelPalette.Ink,
+                    color = colors.ink,
                   )
                 },
                 onClick = {
@@ -296,7 +339,7 @@ fun WheelScreen(
                     text = "Làm mới vòng quay",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = PixelPalette.Ink,
+                    color = colors.ink,
                   )
                 },
                 enabled = !uiState.isSpinning,
@@ -312,7 +355,7 @@ fun WheelScreen(
                     text = if (uiState.soundEnabled) "Âm thanh: Bật" else "Âm thanh: Tắt",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = PixelPalette.Ink,
+                    color = colors.ink,
                   )
                 },
                 onClick = {
@@ -322,12 +365,26 @@ fun WheelScreen(
               )
               DropdownMenuItem(
                 text = {
+                  Text(
+                    text = if (uiState.isDarkMode) "Giao diện: Tối 🌙" else "Giao diện: Sáng ☀",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.ink,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  viewModel.toggleDarkMode()
+                },
+              )
+              DropdownMenuItem(
+                text = {
                   val accountLabel = uiState.currentUser?.displayName?.let { "Google: $it" } ?: "Đăng nhập Google"
                   Text(
                     text = accountLabel,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = PixelPalette.Teal,
+                    color = colors.teal,
                   )
                 },
                 onClick = {
@@ -348,7 +405,7 @@ fun WheelScreen(
               contentDescription = "J1IT",
               modifier = Modifier
                 .size(26.dp)
-                .border(1.5.dp, PixelPalette.Ink, PixelShape),
+                .border(1.5.dp, colors.border, PixelShape),
             )
             Text(
               text = "J1IT",
@@ -364,7 +421,7 @@ fun WheelScreen(
               text = "QUÁN (${uiState.allPlaces.size})",
               fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.ExtraBold,
-              color = PixelPalette.Ink,
+              color = colors.ink,
               fontSize = 11.sp,
             )
           }
@@ -377,10 +434,10 @@ fun WheelScreen(
           .size(56.dp)
           .drawBehind {
             val offset = 3.dp.toPx()
-            drawRect(color = PixelPalette.Ink, topLeft = Offset(offset, offset), size = size)
+            drawRect(color = colors.border, topLeft = Offset(offset, offset), size = size)
           }
-          .background(PixelPalette.Gold, PixelShape)
-          .border(2.dp, PixelPalette.Ink, PixelShape)
+          .background(colors.gold, PixelShape)
+          .border(2.dp, colors.border, PixelShape)
           .clickable { showAddPlaceDialog = true },
         contentAlignment = Alignment.Center,
       ) {
@@ -389,7 +446,7 @@ fun WheelScreen(
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
           fontSize = 26.sp,
-          color = PixelPalette.Ink,
+          color = Color(0xFF232230),
         )
       }
     },
@@ -399,9 +456,8 @@ fun WheelScreen(
         .fillMaxSize()
         .padding(innerPadding)
         .drawBehind {
-          // Subtle retro pixel dot-grid texture across the background.
           val step = 20.dp.toPx()
-          val dotColor = PixelPalette.Ink.copy(alpha = 0.06f)
+          val dotColor = colors.ink.copy(alpha = 0.06f)
           var x = step / 2f
           while (x < size.width) {
             var y = step / 2f
@@ -424,7 +480,7 @@ fun WheelScreen(
         uiState.lastNavigatedPlace?.let { navPlace ->
           PixelPanel(
             modifier = Modifier.fillMaxWidth(),
-            backgroundColor = Color(0xFFD8F3DC),
+            backgroundColor = colors.cardBg,
             shadowOffset = 2.dp,
             contentPadding = PaddingValues(10.dp),
           ) {
@@ -434,14 +490,14 @@ fun WheelScreen(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
                 fontSize = 11.sp,
-                color = PixelPalette.Ink,
+                color = colors.ink,
               )
               Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PixelChip(
-                  label = "Đã đến ✓",
+                  label = "Đã đến & Đánh giá ★",
                   selected = true,
-                  selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
-                  onClick = viewModel::confirmLastNavigatedVisited,
+                  selectedColor = colors.teal.copy(alpha = 0.35f),
+                  onClick = { ratingTargetPlace = navPlace },
                 )
                 PixelChip(
                   label = "Chưa / Đổi ý",
@@ -453,89 +509,88 @@ fun WheelScreen(
           }
         }
 
-      WheelFilterPanel(
-        selectedCategory = uiState.selectedCategory,
-        maxRadiusKm = uiState.maxRadiusKm,
-        onlyUnvisited = uiState.onlyUnvisited,
-        hasRealGps = uiState.hasRealGps,
-        isLocating = uiState.isLocating,
-        onSelectCategory = viewModel::setCategory,
-        onSelectRadius = viewModel::setRadiusKm,
-        onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
-        onRefreshGps = {
-          if (LocationHelper.hasLocationPermission(context)) {
-            viewModel.refreshGpsLocation()
-          } else {
-            locationPermissionLauncher.launch(
-              arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
+        WheelFilterPanel(
+          selectedCategory = uiState.selectedCategory,
+          maxRadiusKm = uiState.maxRadiusKm,
+          onlyUnvisited = uiState.onlyUnvisited,
+          hasRealGps = uiState.hasRealGps,
+          isLocating = uiState.isLocating,
+          onSelectCategory = viewModel::setCategory,
+          onSelectRadius = viewModel::setRadiusKm,
+          onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
+          onRefreshGps = {
+            if (LocationHelper.hasLocationPermission(context)) {
+              viewModel.refreshGpsLocation()
+            } else {
+              locationPermissionLauncher.launch(
+                arrayOf(
+                  Manifest.permission.ACCESS_FINE_LOCATION,
+                  Manifest.permission.ACCESS_COARSE_LOCATION,
+                )
               )
-            )
-          }
-        },
-      )
+            }
+          },
+        )
 
-      uiState.statusMessage?.let { msg ->
-        PixelPanel(
-          modifier = Modifier.fillMaxWidth(),
-          backgroundColor = PixelPalette.CardBg,
-          shadowOffset = 2.dp,
-          contentPadding = PaddingValues(8.dp),
-        ) {
-          Text(
-            text = msg,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            color = PixelPalette.Ink,
-          )
-        }
-      }
-
-      LuckyWheelWithCenterButton(
-        candidates = uiState.candidates,
-        rotationDegrees = rotation.value,
-        isSpinning = uiState.isSpinning,
-        onSpinClick = {
-          haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-          SoundFeedback.playSpinStart(uiState.soundEnabled)
-          viewModel.spin()
-        },
-      )
-
-      if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
-        PixelPanel(backgroundColor = PixelPalette.CardBg) {
-          Column(
+        uiState.statusMessage?.let { msg ->
+          PixelPanel(
             modifier = Modifier.fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            backgroundColor = colors.cardBg,
+            shadowOffset = 2.dp,
+            contentPadding = PaddingValues(8.dp),
           ) {
             Text(
-              text = if (uiState.allPlaces.isEmpty()) {
-                "Chưa có quán nào. Hãy bấm + để nhập link Google Sheet."
-              } else {
-                "Không có quán nào khớp bộ lọc hoặc bạn đã bỏ qua hết."
-              },
+              text = msg,
               fontFamily = FontFamily.Monospace,
-              fontSize = 12.sp,
-              color = PixelPalette.Ink,
+              fontSize = 11.sp,
+              color = colors.ink,
             )
-            if (uiState.excludedIds.isNotEmpty()) {
-              PixelButton(
-                text = "QUAY LẠI TỪ ĐẦU",
-                onClick = viewModel::resetExclusions,
+          }
+        }
+
+        LuckyWheelWithCenterButton(
+          candidates = uiState.candidates,
+          rotationDegrees = rotation.value,
+          isSpinning = uiState.isSpinning,
+          onSpinClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            SoundFeedback.playSpinStart(uiState.soundEnabled)
+            viewModel.spin()
+          },
+        )
+
+        if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
+          PixelPanel(backgroundColor = colors.cardBg) {
+            Column(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Text(
+                text = if (uiState.allPlaces.isEmpty()) {
+                  "Chưa có quán nào. Hãy bấm ☰ → Quản lý bộ Sheet để nạp."
+                } else {
+                  "Không có quán nào khớp bộ lọc hoặc bạn đã bỏ qua hết."
+                },
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                color = colors.ink,
               )
+              if (uiState.excludedIds.isNotEmpty()) {
+                PixelButton(
+                  text = "QUAY LẠI TỪ ĐẦU",
+                  onClick = viewModel::resetExclusions,
+                )
+              }
             }
           }
         }
-      }
 
         Spacer(modifier = Modifier.height(72.dp))
       }
     }
   }
 
-  // Pop-up "ĂN" / "KHÔNG ĂN" when the wheel stops spinning.
   val result = uiState.pickedCandidate
   if (result != null && !uiState.isSpinning && activeReaction == null) {
     Dialog(
@@ -571,7 +626,7 @@ fun WheelScreen(
   if (showPlacesSheet) {
     ModalBottomSheet(
       onDismissRequest = { showPlacesSheet = false },
-      containerColor = PixelPalette.Background,
+      containerColor = colors.background,
     ) {
       val query = listSearchQuery.trim().lowercase()
       val shownPlaces = uiState.allPlaces
@@ -592,7 +647,7 @@ fun WheelScreen(
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
           fontSize = 16.sp,
-          color = PixelPalette.Ink,
+          color = colors.ink,
         )
         Spacer(modifier = Modifier.height(8.dp))
         OutlinedTextField(
@@ -632,7 +687,13 @@ fun WheelScreen(
             SavedPlaceRow(
               place = place,
               isVisited = isVisited,
-              onToggleVisited = { viewModel.setPlaceVisited(place.id, !isVisited) },
+              onToggleVisited = {
+                if (isVisited) {
+                  viewModel.setPlaceVisited(place.id, false)
+                } else {
+                  ratingTargetPlace = place
+                }
+              },
               onDelete = { viewModel.deletePlace(place.id) },
             )
           }
@@ -642,11 +703,23 @@ fun WheelScreen(
     }
   }
 
+  ratingTargetPlace?.let { target ->
+    RatePlaceDialog(
+      place = target,
+      onDismiss = { ratingTargetPlace = null },
+      onSave = { stars, comment ->
+        viewModel.rateVisitedPlace(target.id, target.name, stars, comment)
+        ratingTargetPlace = null
+      },
+    )
+  }
+
   if (showAddPlaceDialog) {
     AddPlaceManualDialog(
+      isGoogleSignedIn = uiState.currentUser != null,
       onDismiss = { showAddPlaceDialog = false },
-      onAdd = { name, addr, cat, review, dish ->
-        viewModel.addPlaceManual(name, addr, cat, review, dish)
+      onAdd = { name, addr, cat, review, dish, syncToSheet ->
+        viewModel.addPlaceManual(name, addr, cat, review, dish, syncToSheet)
         showAddPlaceDialog = false
       },
     )
@@ -655,9 +728,15 @@ fun WheelScreen(
   if (showSheetDialog) {
     ImportSheetDialog(
       currentUrl = uiState.sheetUrl,
+      profiles = uiState.sheetProfiles,
+      onSelectProfile = { profile ->
+        viewModel.importSheet(profile.url)
+        showSheetDialog = false
+      },
+      onDeleteProfile = viewModel::deleteSheetProfile,
       onDismiss = { showSheetDialog = false },
-      onImport = { newUrl ->
-        viewModel.importSheet(newUrl)
+      onAddAndImport = { profileName, newUrl ->
+        viewModel.addAndSelectSheetProfile(profileName, newUrl)
         showSheetDialog = false
       },
     )
@@ -712,9 +791,10 @@ private fun WheelFilterPanel(
   onToggleUnvisited: () -> Unit,
   onRefreshGps: () -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   PixelPanel(
     modifier = Modifier.fillMaxWidth(),
-    backgroundColor = PixelPalette.CardBg,
+    backgroundColor = colors.cardBg,
     shadowOffset = 2.dp,
     contentPadding = PaddingValues(8.dp),
   ) {
@@ -748,7 +828,7 @@ private fun WheelFilterPanel(
           label = "Chưa đi",
           selected = onlyUnvisited,
           onClick = onToggleUnvisited,
-          selectedColor = PixelPalette.Coral.copy(alpha = 0.35f),
+          selectedColor = colors.coral.copy(alpha = 0.35f),
           modifier = Modifier.weight(1f),
         )
       }
@@ -765,7 +845,7 @@ private fun WheelFilterPanel(
           },
           selected = hasRealGps,
           onClick = onRefreshGps,
-          selectedColor = Color(0xFFB7E4C7),
+          selectedColor = Color(0xFF40916C).copy(alpha = 0.45f),
           modifier = Modifier.weight(1.05f),
         )
         listOf(2.0 to "2km", 5.0 to "5km", 10.0 to "10km", 0.0 to "Xa").forEach { (km, label) ->
@@ -773,7 +853,7 @@ private fun WheelFilterPanel(
             label = label,
             selected = maxRadiusKm == km,
             onClick = { onSelectRadius(km) },
-            selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+            selectedColor = colors.teal.copy(alpha = 0.35f),
             modifier = Modifier.weight(1f),
           )
         }
@@ -789,6 +869,7 @@ private fun LuckyWheelWithCenterButton(
   isSpinning: Boolean,
   onSpinClick: () -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   val textMeasurer = rememberTextMeasurer()
   val canSpin = !isSpinning && candidates.isNotEmpty()
   val fontSize = when {
@@ -802,7 +883,6 @@ private fun LuckyWheelWithCenterButton(
     else -> 11
   }
 
-  // Pre-measure slice labels once per candidate list so 60fps rotation stays GPU-bound.
   val measuredLabels = remember(candidates, fontSize, maxChars) {
     candidates.map { candidate ->
       val label = candidate.place.name.let {
@@ -824,7 +904,6 @@ private fun LuckyWheelWithCenterButton(
     modifier = Modifier.size(310.dp),
     contentAlignment = Alignment.Center,
   ) {
-    // Rotating wheel disc isolated onto a GPU graphicsLayer.
     Canvas(
       modifier = Modifier
         .fillMaxSize()
@@ -836,18 +915,17 @@ private fun LuckyWheelWithCenterButton(
       val radius = diameter / 2f
       val center = Offset(size.width / 2f, size.height / 2f)
 
-      drawCircle(color = PixelPalette.Ink, radius = radius + 11f, center = center)
-      drawCircle(color = PixelPalette.Gold, radius = radius + 7f, center = center)
-      drawCircle(color = PixelPalette.Ink, radius = radius + 2f, center = center)
+      drawCircle(color = colors.border, radius = radius + 11f, center = center)
+      drawCircle(color = colors.gold, radius = radius + 7f, center = center)
+      drawCircle(color = colors.border, radius = radius + 2f, center = center)
 
-      // Arcade pixel rim lights around the bezel.
       val rimRadius = radius + 4.5f
       for (i in 0 until 16) {
         val angleRad = Math.toRadians(i * 22.5)
         val rx = center.x + (rimRadius * cos(angleRad)).toFloat()
         val ry = center.y + (rimRadius * sin(angleRad)).toFloat()
         drawCircle(
-          color = if (i % 2 == 0) Color.White else PixelPalette.Coral,
+          color = if (i % 2 == 0) Color.White else colors.coral,
           radius = 3.2f,
           center = Offset(rx, ry),
         )
@@ -875,7 +953,7 @@ private fun LuckyWheelWithCenterButton(
             size = arcSize,
           )
           drawArc(
-            color = PixelPalette.Ink,
+            color = colors.border,
             startAngle = startAngle,
             sweepAngle = sweep,
             useCenter = true,
@@ -897,7 +975,6 @@ private fun LuckyWheelWithCenterButton(
       }
     }
 
-    // Static top pointer arrow so it does not rotate with the disc.
     Canvas(modifier = Modifier.fillMaxSize()) {
       val cx = size.width / 2f
       val pointer = Path().apply {
@@ -906,16 +983,16 @@ private fun LuckyWheelWithCenterButton(
         lineTo(cx + 16f, 2f)
         close()
       }
-      drawPath(pointer, color = PixelPalette.Coral)
-      drawPath(pointer, color = PixelPalette.Ink, style = Stroke(width = 4f))
+      drawPath(pointer, color = colors.coral)
+      drawPath(pointer, color = colors.border, style = Stroke(width = 4f))
     }
 
     Box(
       modifier = Modifier
         .size(84.dp)
         .clip(CircleShape)
-        .background(if (canSpin) PixelPalette.Gold else Color(0xFFDAD5C9))
-        .border(3.dp, PixelPalette.Ink, CircleShape)
+        .background(if (canSpin) colors.gold else Color(0xFFDAD5C9))
+        .border(3.dp, colors.border, CircleShape)
         .clickable(enabled = canSpin, onClick = onSpinClick),
       contentAlignment = Alignment.Center,
     ) {
@@ -925,14 +1002,14 @@ private fun LuckyWheelWithCenterButton(
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
           fontSize = 16.sp,
-          color = PixelPalette.Ink,
+          color = Color(0xFF232230),
         )
         Text(
           text = "${candidates.size}",
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.Bold,
           fontSize = 10.sp,
-          color = PixelPalette.Ink,
+          color = Color(0xFF232230),
         )
       }
     }
@@ -947,6 +1024,7 @@ private fun EatOrSkipPopup(
   onShare: () -> Unit,
   onOpenUrl: (String) -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   val kindLabel = if (candidate.place.category == PlaceCategory.HANGOUT) "Quán nước" else "Quán ăn"
   val distanceLabel = if (candidate.distanceKm >= 0.0) {
     String.format(java.util.Locale.US, " • %.2f km", candidate.distanceKm)
@@ -956,15 +1034,15 @@ private fun EatOrSkipPopup(
 
   PixelPanel(
     modifier = Modifier.fillMaxWidth(),
-    backgroundColor = PixelPalette.CardBg,
+    backgroundColor = colors.cardBg,
     contentPadding = PaddingValues(16.dp),
   ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
       Box(
         modifier = Modifier
           .fillMaxWidth()
-          .background(PixelPalette.Gold, PixelShape)
-          .border(2.dp, PixelPalette.Ink, PixelShape)
+          .background(colors.gold, PixelShape)
+          .border(2.dp, colors.border, PixelShape)
           .padding(horizontal = 10.dp, vertical = 5.dp),
         contentAlignment = Alignment.Center,
       ) {
@@ -973,7 +1051,7 @@ private fun EatOrSkipPopup(
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
           fontSize = 11.sp,
-          color = PixelPalette.Ink,
+          color = Color(0xFF232230),
         )
       }
       Text(
@@ -981,27 +1059,27 @@ private fun EatOrSkipPopup(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
         fontSize = 11.sp,
-        color = PixelPalette.Teal,
+        color = colors.teal,
       )
       Text(
         text = candidate.place.name,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.ExtraBold,
         fontSize = 18.sp,
-        color = PixelPalette.Ink,
+        color = colors.ink,
       )
       Text(
         text = "Địa chỉ: ${candidate.place.address}",
         fontFamily = FontFamily.Monospace,
         fontSize = 12.sp,
-        color = PixelPalette.Ink,
+        color = colors.ink,
       )
       candidate.place.notes?.let { notes ->
         Text(
           text = notes,
           fontFamily = FontFamily.Monospace,
           fontSize = 11.sp,
-          color = PixelPalette.Muted,
+          color = colors.muted,
         )
       }
 
@@ -1017,7 +1095,7 @@ private fun EatOrSkipPopup(
           PixelChip(
             label = label,
             selected = true,
-            selectedColor = PixelPalette.Gold.copy(alpha = 0.65f),
+            selectedColor = colors.gold.copy(alpha = 0.65f),
             onClick = { onOpenUrl(targetUrl) },
           )
         }
@@ -1034,7 +1112,7 @@ private fun EatOrSkipPopup(
           text = httpUrl,
           fontFamily = FontFamily.Monospace,
           fontSize = 10.sp,
-          color = PixelPalette.Blue,
+          color = colors.blue,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.clickable { onOpenUrl(httpUrl) },
@@ -1050,13 +1128,14 @@ private fun EatOrSkipPopup(
           text = "KHÔNG ĂN",
           onClick = onSkip,
           modifier = Modifier.weight(1f),
-          containerColor = PixelPalette.Surface,
+          containerColor = colors.surface,
+          contentColor = colors.ink,
         )
         PixelButton(
           text = "ĂN (CHỈ ĐƯỜNG)",
           onClick = onEat,
           modifier = Modifier.weight(1f),
-          containerColor = PixelPalette.Teal,
+          containerColor = colors.teal,
           contentColor = Color.White,
         )
       }
@@ -1066,6 +1145,7 @@ private fun EatOrSkipPopup(
 
 @Composable
 private fun ReactionOverlay(type: ReactionType) {
+  val colors = LocalPixelColors.current
   val progress = remember { Animatable(0f) }
   LaunchedEffect(type) {
     progress.snapTo(0f)
@@ -1097,7 +1177,7 @@ private fun ReactionOverlay(type: ReactionType) {
         particles.forEach { (xFrac, speed, color) ->
           val x = xFrac * size.width
           val y = ((t * (1.2f + speed)) % 1.1f) * size.height
-          val particleColor = if (type == ReactionType.CELEBRATE) color else PixelPalette.Blue
+          val particleColor = if (type == ReactionType.CELEBRATE) color else colors.blue
           val sz = if (type == ReactionType.CELEBRATE) 14f else 10f
           drawRect(
             color = particleColor,
@@ -1108,16 +1188,17 @@ private fun ReactionOverlay(type: ReactionType) {
       }
 
       PixelPanel(
-        backgroundColor = if (type == ReactionType.CELEBRATE) PixelPalette.Gold else PixelPalette.CardBg,
+        backgroundColor = if (type == ReactionType.CELEBRATE) colors.gold else colors.cardBg,
         contentPadding = PaddingValues(18.dp),
       ) {
+        val textInk = if (type == ReactionType.CELEBRATE) Color(0xFF232230) else colors.ink
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
           Text(
             text = if (type == ReactionType.CELEBRATE) "CHÚC MỪNG!" else "TIẾC QUÁ...",
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
             fontSize = 20.sp,
-            color = PixelPalette.Ink,
+            color = textInk,
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
@@ -1128,7 +1209,7 @@ private fun ReactionOverlay(type: ReactionType) {
             },
             fontFamily = FontFamily.Monospace,
             fontSize = 12.sp,
-            color = PixelPalette.Ink,
+            color = textInk,
           )
         }
       }
@@ -1143,10 +1224,11 @@ private fun SavedPlaceRow(
   onToggleVisited: () -> Unit,
   onDelete: () -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   val kind = if (place.category == PlaceCategory.HANGOUT) "Quán nước" else "Quán ăn"
   PixelPanel(
     modifier = Modifier.fillMaxWidth(),
-    backgroundColor = PixelPalette.Surface,
+    backgroundColor = colors.surface,
     shadowOffset = 2.dp,
     contentPadding = PaddingValues(10.dp),
   ) {
@@ -1160,13 +1242,13 @@ private fun SavedPlaceRow(
           text = "${place.name} ($kind)",
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.Bold,
-          color = PixelPalette.Ink,
+          color = colors.ink,
         )
         Text(
           text = place.address,
           fontFamily = FontFamily.Monospace,
           fontSize = 11.sp,
-          color = PixelPalette.Muted,
+          color = colors.muted,
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
@@ -1175,8 +1257,8 @@ private fun SavedPlaceRow(
             text = notes,
             fontFamily = FontFamily.Monospace,
             fontSize = 10.sp,
-            color = PixelPalette.Muted,
-            maxLines = 1,
+            color = colors.muted,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
           )
         }
@@ -1186,7 +1268,7 @@ private fun SavedPlaceRow(
         PixelChip(
           label = if (isVisited) "Đã đến ✓" else "Chưa đi",
           selected = isVisited,
-          selectedColor = Color(0xFFB7E4C7),
+          selectedColor = Color(0xFF40916C).copy(alpha = 0.45f),
           onClick = onToggleVisited,
         )
         TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
@@ -1195,7 +1277,7 @@ private fun SavedPlaceRow(
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
             fontSize = 11.sp,
-            color = PixelPalette.Coral,
+            color = colors.coral,
           )
         }
       }
@@ -1204,15 +1286,63 @@ private fun SavedPlaceRow(
 }
 
 @Composable
-private fun AddPlaceManualDialog(
+private fun RatePlaceDialog(
+  place: Place,
   onDismiss: () -> Unit,
-  onAdd: (String, String, PlaceCategory, String?, String?) -> Unit,
+  onSave: (Int, String) -> Unit,
+) {
+  var stars by remember { mutableIntStateOf(5) }
+  var comment by remember { mutableStateOf("") }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Đánh giá: ${place.name}") },
+    text = {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          (1..5).forEach { value ->
+            PixelChip(
+              label = "${value}★",
+              selected = value <= stars,
+              onClick = { stars = value },
+              modifier = Modifier.weight(1f),
+            )
+          }
+        }
+        OutlinedTextField(
+          value = comment,
+          onValueChange = { comment = it },
+          label = { Text("Nhận xét ngắn (tùy chọn)") },
+          singleLine = true,
+        )
+      }
+    },
+    confirmButton = {
+      Button(onClick = { onSave(stars, comment) }) {
+        Text("Lưu đánh giá")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Hủy") }
+    },
+  )
+}
+
+@Composable
+private fun AddPlaceManualDialog(
+  isGoogleSignedIn: Boolean,
+  onDismiss: () -> Unit,
+  onAdd: (String, String, PlaceCategory, String?, String?, Boolean) -> Unit,
 ) {
   var name by remember { mutableStateOf("") }
   var address by remember { mutableStateOf("") }
   var dish by remember { mutableStateOf("") }
   var reviewUrl by remember { mutableStateOf("") }
   var category by remember { mutableStateOf(PlaceCategory.FOOD) }
+  var syncToSheet by remember { mutableStateOf(false) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
@@ -1258,11 +1388,27 @@ private fun AddPlaceManualDialog(
           label = { Text("Link review TikTok/FB (tùy chọn)") },
           singleLine = true,
         )
+        PixelChip(
+          label = if (syncToSheet) "Ghi vào Google Sheet ✓" else "Ghi thêm vào Google Sheet",
+          selected = syncToSheet,
+          onClick = {
+            if (isGoogleSignedIn) {
+              syncToSheet = !syncToSheet
+            }
+          },
+          selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+        )
+        if (!isGoogleSignedIn) {
+          Text(
+            text = "(Đăng nhập Google trong ☰ để bật ghi ngược vào Sheet)",
+            style = MaterialTheme.typography.labelSmall,
+          )
+        }
       }
     },
     confirmButton = {
       Button(
-        onClick = { onAdd(name, address, category, reviewUrl, dish) },
+        onClick = { onAdd(name, address, category, reviewUrl, dish, syncToSheet) },
         enabled = name.isNotBlank() && address.isNotBlank(),
       ) {
         Text("Lưu")
@@ -1277,19 +1423,56 @@ private fun AddPlaceManualDialog(
 @Composable
 private fun ImportSheetDialog(
   currentUrl: String,
+  profiles: List<SheetProfile>,
+  onSelectProfile: (SheetProfile) -> Unit,
+  onDeleteProfile: (String) -> Unit,
   onDismiss: () -> Unit,
-  onImport: (String) -> Unit,
+  onAddAndImport: (String, String) -> Unit,
 ) {
+  var sheetName by remember { mutableStateOf("") }
   var sheetUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Nhập link Google Sheet") },
+    title = { Text("Quản lý bộ Google Sheet") },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
         Text(
-          text = "Dán link Google Sheet (cần bật quyền 'Ai có đường liên kết đều có thể xem') hoặc dùng nút Chia sẻ từ Google Sheets sang J1IT.",
-          style = MaterialTheme.typography.bodySmall,
+          text = "Chọn nhanh bộ Sheet đã lưu:",
+          style = MaterialTheme.typography.labelMedium,
+        )
+        profiles.forEach { profile ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            PixelChip(
+              label = profile.name,
+              selected = profile.url == currentUrl,
+              onClick = { onSelectProfile(profile) },
+              modifier = Modifier.weight(1f),
+            )
+            if (profiles.size > 1) {
+              TextButton(onClick = { onDeleteProfile(profile.id) }) {
+                Text("Xóa", color = PixelPalette.Coral)
+              }
+            }
+          }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+          text = "Hoặc thêm bộ Sheet mới:",
+          style = MaterialTheme.typography.labelMedium,
+        )
+        OutlinedTextField(
+          value = sheetName,
+          onValueChange = { sheetName = it },
+          label = { Text("Tên gợi nhớ (vd: Nha Trang, Cafe)") },
+          singleLine = true,
         )
         OutlinedTextField(
           value = sheetUrl,
@@ -1301,14 +1484,14 @@ private fun ImportSheetDialog(
     },
     confirmButton = {
       Button(
-        onClick = { onImport(sheetUrl) },
+        onClick = { onAddAndImport(sheetName, sheetUrl) },
         enabled = sheetUrl.isNotBlank(),
       ) {
-        Text("Tải vào vòng quay")
+        Text("Lưu & Tải")
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Hủy") }
+      TextButton(onClick = onDismiss) { Text("Đóng") }
     },
   )
 }

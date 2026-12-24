@@ -326,6 +326,50 @@ pub fn set_place_visited(conn: &Connection, id: &str, visited: bool) -> Result<(
     Ok(())
 }
 
+/// Saves a 1-5 star rating and short comment while marking the place as visited.
+pub fn rate_visited_place(
+    conn: &Connection,
+    id: &str,
+    rating: u8,
+    comment: &str,
+) -> Result<(), J1itError> {
+    let existing: Option<String> = conn
+        .query_row("SELECT notes FROM places WHERE id = ?1", params![id], |row| {
+            row.get(0)
+        })
+        .ok()
+        .flatten();
+
+    let mut parts: Vec<String> = existing
+        .unwrap_or_default()
+        .split(" • ")
+        .map(str::trim)
+        .filter(|s| {
+            !s.is_empty()
+                && *s != "Vẫn chưa đi"
+                && !s.eq_ignore_ascii_case("Đã đến")
+                && !s.starts_with("Đánh giá:")
+        })
+        .map(str::to_string)
+        .collect();
+
+    if (1..=5).contains(&rating) {
+        parts.push(format!("Đánh giá: {rating}/5★"));
+    }
+    parts.push("Đã đến".to_string());
+    let trimmed_comment = comment.trim();
+    if !trimmed_comment.is_empty() {
+        parts.push(trimmed_comment.to_string());
+    }
+
+    let updated = parts.join(" • ");
+    conn.execute(
+        "UPDATE places SET notes = ?2, sync_status = 'pending', updated_at = ?3 WHERE id = ?1",
+        params![id, updated, now_unix_ms()],
+    )?;
+    Ok(())
+}
+
 /// Merges cloud-synced places into local SQLite without overwriting pending local edits.
 pub fn upsert_synced_places(conn: &mut Connection, places: &[Place]) -> Result<u32, J1itError> {
     let tx = conn.transaction()?;

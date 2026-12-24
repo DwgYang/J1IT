@@ -749,6 +749,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_j1it_core_checksum_method_j1itengine_mark_synced(
     ): Int
+    external fun uniffi_j1it_core_checksum_method_j1itengine_rate_visited_place(
+    ): Int
     external fun uniffi_j1it_core_checksum_method_j1itengine_recenter_default_samples(
     ): Int
     external fun uniffi_j1it_core_checksum_method_j1itengine_seed_sample_places_if_empty(
@@ -803,6 +805,8 @@ internal object UniffiLib {
     external fun uniffi_j1it_core_fn_method_j1itengine_list_places(`ptr`: Long,`category`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_j1it_core_fn_method_j1itengine_mark_synced(`ptr`: Long,`ids`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_j1it_core_fn_method_j1itengine_rate_visited_place(`ptr`: Long,`id`: RustBuffer.ByValue,`rating`: Byte,`comment`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_j1it_core_fn_method_j1itengine_recenter_default_samples(`ptr`: Long,`baseLat`: Double,`baseLng`: Double,uniffi_out_err: Pointer, 
     ): Int
@@ -954,6 +958,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_j1it_core_checksum_method_j1itengine_mark_synced() and 0xFFFF) != 24333) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_j1it_core_checksum_method_j1itengine_rate_visited_place() and 0xFFFF) != 40606) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_j1it_core_checksum_method_j1itengine_recenter_default_samples() and 0xFFFF) != 40244) {
@@ -1132,6 +1139,33 @@ private class AndroidSystemCleanable(
     private val cleanable: java.lang.ref.Cleaner.Cleanable,
 ) : UniffiCleaner.Cleanable {
     override fun clean() = cleanable.clean()
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterUByte: FfiConverter<UByte, Byte> {
+    override fun lift(value: Byte): UByte {
+        return value.toUByte()
+    }
+
+    fun lift(value: Int): UByte {
+        return value.toUByte()
+    }
+
+    override fun read(buf: ByteBuffer): UByte {
+        return lift(buf.get())
+    }
+
+    override fun lower(value: UByte): Byte {
+        return value.toByte()
+    }
+
+    override fun allocationSize(value: UByte) = 1UL
+
+    override fun write(value: UByte, buf: ByteBuffer) {
+        buf.put(value.toByte())
+    }
 }
 
 /**
@@ -1420,6 +1454,11 @@ public interface J1itEngineInterface {
     fun `markSynced`(`ids`: List<kotlin.String>)
     
     /**
+     * Saves a 1-5 star rating and short review note while marking the place visited.
+     */
+    fun `rateVisitedPlace`(`id`: kotlin.String, `rating`: kotlin.UByte, `comment`: kotlin.String)
+    
+    /**
      * Re-centers untouched default sample places around the user's newly acquired real GPS.
      */
     fun `recenterDefaultSamples`(`baseLat`: kotlin.Double, `baseLng`: kotlin.Double): kotlin.UInt
@@ -1695,6 +1734,25 @@ open class J1itEngine: Disposable, AutoCloseable, J1itEngineInterface
         it,
         
         FfiConverterSequenceString.lower(`ids`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Saves a 1-5 star rating and short review note while marking the place visited.
+     */
+    @Throws(J1itException::class)override fun `rateVisitedPlace`(`id`: kotlin.String, `rating`: kotlin.UByte, `comment`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(J1itException) { _status ->
+    UniffiLib.uniffi_j1it_core_fn_method_j1itengine_rate_visited_place(
+        it,
+        
+        FfiConverterString.lower(`id`),
+        FfiConverterUByte.lower(`rating`),
+        FfiConverterString.lower(`comment`),_status)
 }
     }
     

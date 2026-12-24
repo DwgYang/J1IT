@@ -120,6 +120,17 @@ impl J1itEngine {
         db::set_place_visited(&conn, &id, visited)
     }
 
+    /// Saves a 1-5 star rating and short review note while marking the place visited.
+    pub fn rate_visited_place(
+        &self,
+        id: String,
+        rating: u8,
+        comment: String,
+    ) -> Result<(), J1itError> {
+        let conn = self.lock_conn()?;
+        db::rate_visited_place(&conn, &id, rating, &comment)
+    }
+
     /// Seeds sample nearby places around `(base_lat, base_lng)` only when the database is empty.
     pub fn seed_sample_places_if_empty(
         &self,
@@ -332,5 +343,13 @@ Ari-kitchen,nhật hàn,48B Đường Lam Sơn,https://vt.tiktok.com/abc,4,Đã 
         let after_unvisit = engine.list_places(None).unwrap();
         let unvisited_place = after_unvisit.iter().find(|p| p.id == first_id).unwrap();
         assert!(!unvisited_place.notes.as_deref().unwrap_or("").contains("Đã đến"));
+
+        engine
+            .rate_visited_place(first_id.clone(), 5, "Rất ngon".to_string())
+            .unwrap();
+        let after_rate = engine.list_places(None).unwrap();
+        let rated = after_rate.iter().find(|p| p.id == first_id).unwrap();
+        let notes = rated.notes.as_deref().unwrap_or("");
+        assert!(notes.contains("5/5★") && notes.contains("Đã đến") && notes.contains("Rất ngon"));
     }
 }
