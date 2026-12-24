@@ -1,20 +1,37 @@
 package com.j1it.app.ui.wheel
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -22,14 +39,18 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 
 data class PixelThemeColors(
   val background: Color,
@@ -115,6 +136,14 @@ fun PixelButton(
   contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 7.dp),
 ) {
   val colors = LocalPixelColors.current
+  val interactionSource = remember { MutableInteractionSource() }
+  val isPressed by interactionSource.collectIsPressedAsState()
+  val pressShift by animateFloatAsState(
+    targetValue = if (isPressed && enabled) 1.5f else 0f,
+    animationSpec = tween(durationMillis = 70),
+    label = "pixelBtnPress",
+  )
+
   val bg = if (enabled) containerColor else colors.muted.copy(alpha = 0.35f)
   val fg = if (enabled) contentColor else colors.muted
 
@@ -128,9 +157,18 @@ fun PixelButton(
           size = size,
         )
       }
+      .graphicsLayer {
+        translationX = pressShift.dp.toPx()
+        translationY = pressShift.dp.toPx()
+      }
       .background(bg, PixelShape)
       .border(2.dp, colors.border, PixelShape)
-      .clickable(enabled = enabled, onClick = onClick)
+      .clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        enabled = enabled,
+        onClick = onClick,
+      )
       .padding(contentPadding),
     contentAlignment = Alignment.Center,
   ) {
@@ -183,6 +221,124 @@ fun PixelChip(
         maxLines = 1,
         softWrap = false,
       )
+    }
+  }
+}
+
+@Composable
+fun PixelProgressBar(
+  progress: Float,
+  modifier: Modifier = Modifier,
+  fillColor: Color = PixelPalette.Teal,
+  height: Dp = 12.dp,
+) {
+  val colors = LocalPixelColors.current
+  val animatedFraction by animateFloatAsState(
+    targetValue = progress.coerceIn(0f, 1f),
+    animationSpec = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+    label = "pixelXpBar",
+  )
+
+  Box(
+    modifier = modifier
+      .fillMaxWidth()
+      .height(height)
+      .background(colors.background, PixelShape)
+      .border(1.5.dp, colors.border, PixelShape)
+      .padding(2.dp),
+  ) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth(animatedFraction)
+        .fillMaxHeight()
+        .background(fillColor),
+    )
+  }
+}
+
+@Composable
+fun PixelDialogWindow(
+  title: String,
+  onDismiss: () -> Unit,
+  headerColor: Color = LocalPixelColors.current.gold,
+  headerTextColor: Color = Color(0xFF232230),
+  content: @Composable ColumnScope.() -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  val anim = remember { Animatable(0.88f) }
+  LaunchedEffect(Unit) {
+    anim.animateTo(1f, animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing))
+  }
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .graphicsLayer {
+          scaleX = anim.value
+          scaleY = anim.value
+          alpha = ((anim.value - 0.88f) / 0.12f).coerceIn(0.2f, 1f)
+        }
+        .drawBehind {
+          val offsetPx = 4.dp.toPx()
+          drawRect(
+            color = colors.border,
+            topLeft = Offset(offsetPx, offsetPx),
+            size = size,
+          )
+        }
+        .background(colors.cardBg, PixelShape)
+        .border(2.dp, colors.border, PixelShape),
+    ) {
+      Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .background(headerColor)
+            .border(1.5.dp, colors.border)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text(
+            text = title,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 13.sp,
+            color = headerTextColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+          )
+          Box(
+            modifier = Modifier
+              .size(22.dp)
+              .background(colors.surface, PixelShape)
+              .border(1.5.dp, colors.border, PixelShape)
+              .clickable(onClick = onDismiss),
+            contentAlignment = Alignment.Center,
+          ) {
+            Text(
+              text = "✕",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 11.sp,
+              color = colors.ink,
+            )
+          }
+        }
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(14.dp),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+          content = content,
+        )
+      }
     }
   }
 }

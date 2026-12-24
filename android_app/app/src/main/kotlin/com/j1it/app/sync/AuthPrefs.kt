@@ -31,6 +31,7 @@ object AuthPrefs {
   private const val KEY_QUEST_XP = "quest_xp"
   private const val KEY_QUESTS_DONE = "quests_done"
   private const val KEY_COMBO_COUNT = "combo_count"
+  private const val KEY_REMINDER_ENABLED = "reminder_enabled"
   const val DEFAULT_BACKEND_URL = "http://10.0.2.2:8080"
 
   fun getUser(context: Context): SignedInUser? {
@@ -153,6 +154,17 @@ object AuthPrefs {
     return next
   }
 
+  fun isReminderEnabled(context: Context): Boolean =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getBoolean(KEY_REMINDER_ENABLED, false)
+
+  fun setReminderEnabled(context: Context, enabled: Boolean) {
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putBoolean(KEY_REMINDER_ENABLED, enabled)
+      .apply()
+  }
+
   fun clear(context: Context) {
     val sheet = getSheetUrl(context)
     val profiles = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -161,6 +173,7 @@ object AuthPrefs {
     val xp = getQuestXp(context)
     val qDone = getQuestsDone(context)
     val combos = getComboCount(context)
+    val reminder = isReminderEnabled(context)
     context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
       .edit()
       .clear()
@@ -170,6 +183,7 @@ object AuthPrefs {
       .putInt(KEY_QUEST_XP, xp)
       .putInt(KEY_QUESTS_DONE, qDone)
       .putInt(KEY_COMBO_COUNT, combos)
+      .putBoolean(KEY_REMINDER_ENABLED, reminder)
       .apply()
   }
 }

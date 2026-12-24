@@ -5,12 +5,22 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,6 +96,7 @@ import com.j1it.app.data.GoogleSheetClient
 import com.j1it.app.rust.Place
 import com.j1it.app.rust.PlaceCategory
 import com.j1it.app.rust.WheelCandidate
+import com.j1it.app.sync.ReminderScheduler
 import com.j1it.app.sync.SheetProfile
 import com.j1it.app.sync.SignedInUser
 import kotlin.math.cos
@@ -161,6 +172,16 @@ private fun WheelScreenContent(
   ) { results ->
     if (results.values.any { it }) {
       viewModel.refreshGpsLocation()
+    }
+  }
+
+  val notificationPermissionLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.RequestPermission(),
+  ) { granted ->
+    if (granted) {
+      viewModel.setReminderEnabled(true)
+    } else {
+      localAlert = "Bạn cần cấp quyền Thông báo để bật nhắc giờ ăn."
     }
   }
 
@@ -401,6 +422,29 @@ private fun WheelScreenContent(
               DropdownMenuItem(
                 text = {
                   Text(
+                    text = if (uiState.isReminderEnabled) "Nhắc giờ ăn: Bật ⏰" else "Nhắc giờ ăn: Tắt",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.ink,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  if (uiState.isReminderEnabled) {
+                    viewModel.setReminderEnabled(false)
+                  } else if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !ReminderScheduler.hasNotificationPermission(context)
+                  ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                  } else {
+                    viewModel.setReminderEnabled(true)
+                  }
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
                     text = if (uiState.isDarkMode) "Giao diện: Tối 🌙" else "Giao diện: Sáng ☀",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -512,33 +556,39 @@ private fun WheelScreenContent(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
       ) {
-        uiState.lastNavigatedPlace?.let { navPlace ->
-          PixelPanel(
-            modifier = Modifier.fillMaxWidth(),
-            backgroundColor = colors.cardBg,
-            shadowOffset = 2.dp,
-            contentPadding = PaddingValues(10.dp),
-          ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-              Text(
-                text = "Bạn vừa mở chỉ đường tới \"${navPlace.name}\". Bạn đã đến ăn chưa?",
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
-                color = colors.ink,
-              )
-              Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PixelChip(
-                  label = "Đã đến & Đánh giá ★",
-                  selected = true,
-                  selectedColor = colors.teal.copy(alpha = 0.35f),
-                  onClick = { ratingTargetPlace = navPlace },
+        AnimatedVisibility(
+          visible = uiState.lastNavigatedPlace != null,
+          enter = fadeIn() + expandVertically(),
+          exit = fadeOut() + shrinkVertically(),
+        ) {
+          uiState.lastNavigatedPlace?.let { navPlace ->
+            PixelPanel(
+              modifier = Modifier.fillMaxWidth(),
+              backgroundColor = colors.cardBg,
+              shadowOffset = 2.dp,
+              contentPadding = PaddingValues(10.dp),
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                  text = "Bạn vừa mở chỉ đường tới \"${navPlace.name}\". Bạn đã đến ăn chưa?",
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 11.sp,
+                  color = colors.ink,
                 )
-                PixelChip(
-                  label = "Chưa / Đổi ý",
-                  selected = false,
-                  onClick = viewModel::dismissLastNavigated,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                  PixelChip(
+                    label = "Đã đến & Đánh giá ★",
+                    selected = true,
+                    selectedColor = colors.teal.copy(alpha = 0.35f),
+                    onClick = { ratingTargetPlace = navPlace },
+                  )
+                  PixelChip(
+                    label = "Chưa / Đổi ý",
+                    selected = false,
+                    onClick = viewModel::dismissLastNavigated,
+                  )
+                }
               }
             }
           }
@@ -572,19 +622,25 @@ private fun WheelScreenContent(
           },
         )
 
-        uiState.statusMessage?.let { msg ->
-          PixelPanel(
-            modifier = Modifier.fillMaxWidth(),
-            backgroundColor = colors.cardBg,
-            shadowOffset = 2.dp,
-            contentPadding = PaddingValues(8.dp),
-          ) {
-            Text(
-              text = msg,
-              fontFamily = FontFamily.Monospace,
-              fontSize = 11.sp,
-              color = colors.ink,
-            )
+        AnimatedVisibility(
+          visible = uiState.statusMessage != null,
+          enter = fadeIn() + expandVertically(),
+          exit = fadeOut() + shrinkVertically(),
+        ) {
+          uiState.statusMessage?.let { msg ->
+            PixelPanel(
+              modifier = Modifier.fillMaxWidth(),
+              backgroundColor = colors.cardBg,
+              shadowOffset = 2.dp,
+              contentPadding = PaddingValues(8.dp),
+            ) {
+              Text(
+                text = msg,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = colors.ink,
+              )
+            }
           }
         }
 
@@ -830,24 +886,30 @@ private fun WheelScreenContent(
 
   val alertText = localAlert ?: uiState.errorMessage
   if (alertText != null) {
-    AlertDialog(
-      onDismissRequest = {
+    PixelDialogWindow(
+      title = "THÔNG BÁO",
+      headerColor = colors.coral,
+      headerTextColor = Color.White,
+      onDismiss = {
         localAlert = null
         viewModel.clearError()
       },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            localAlert = null
-            viewModel.clearError()
-          },
-        ) {
-          Text("Đóng")
-        }
-      },
-      title = { Text("Thông báo") },
-      text = { Text(alertText) },
-    )
+    ) {
+      Text(
+        text = alertText,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+        color = colors.ink,
+      )
+      PixelButton(
+        text = "ĐÓNG",
+        onClick = {
+          localAlert = null
+          viewModel.clearError()
+        },
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
   }
 }
 
@@ -1003,6 +1065,26 @@ private fun LuckyWheelWithCenterButton(
     }
   }
 
+  val pulseTransition = rememberInfiniteTransition(label = "quayPulse")
+  val pulseScale by pulseTransition.animateFloat(
+    initialValue = 1f,
+    targetValue = 1.07f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 750),
+      repeatMode = RepeatMode.Reverse,
+    ),
+    label = "quayScale",
+  )
+
+  val ledPhase = ((rotationDegrees / 18f).toInt()) % 2
+  val pointerTilt = if (isSpinning) {
+    val slice = if (candidates.isNotEmpty()) 360f / candidates.size else 30f
+    val mod = ((rotationDegrees % slice) + slice) % slice
+    if (mod < slice * 0.25f) -10f else 0f
+  } else {
+    0f
+  }
+
   Box(
     modifier = Modifier.size(310.dp),
     contentAlignment = Alignment.Center,
@@ -1027,9 +1109,10 @@ private fun LuckyWheelWithCenterButton(
         val angleRad = Math.toRadians(i * 22.5)
         val rx = center.x + (rimRadius * cos(angleRad)).toFloat()
         val ry = center.y + (rimRadius * sin(angleRad)).toFloat()
+        val lit = (i + ledPhase) % 2 == 0
         drawCircle(
-          color = if (i % 2 == 0) Color.White else colors.coral,
-          radius = 3.2f,
+          color = if (lit) Color.White else colors.coral,
+          radius = if (isSpinning && lit) 4.0f else 3.2f,
           center = Offset(rx, ry),
         )
       }
@@ -1078,7 +1161,11 @@ private fun LuckyWheelWithCenterButton(
       }
     }
 
-    Canvas(modifier = Modifier.fillMaxSize()) {
+    Canvas(
+      modifier = Modifier
+        .fillMaxSize()
+        .graphicsLayer { rotationZ = pointerTilt },
+    ) {
       val cx = size.width / 2f
       val pointer = Path().apply {
         moveTo(cx, 28f)
@@ -1093,6 +1180,11 @@ private fun LuckyWheelWithCenterButton(
     Box(
       modifier = Modifier
         .size(84.dp)
+        .graphicsLayer {
+          val s = if (canSpin) pulseScale else 1f
+          scaleX = s
+          scaleY = s
+        }
         .clip(CircleShape)
         .background(if (canSpin) colors.gold else Color(0xFFDAD5C9))
         .border(3.dp, colors.border, CircleShape)
@@ -1442,44 +1534,62 @@ private fun RatePlaceDialog(
   onDismiss: () -> Unit,
   onSave: (Int, String) -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   var stars by remember { mutableIntStateOf(5) }
   var comment by remember { mutableStateOf("") }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Đánh giá: ${place.name}") },
-    text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          (1..5).forEach { value ->
-            PixelChip(
-              label = "${value}★",
-              selected = value <= stars,
-              onClick = { stars = value },
-              modifier = Modifier.weight(1f),
-            )
-          }
-        }
-        OutlinedTextField(
-          value = comment,
-          onValueChange = { comment = it },
-          label = { Text("Nhận xét ngắn (tùy chọn)") },
-          singleLine = true,
+  PixelDialogWindow(
+    title = "ĐÁNH GIÁ QUÁN",
+    headerColor = colors.gold,
+    onDismiss = onDismiss,
+  ) {
+    Text(
+      text = place.name,
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 14.sp,
+      color = colors.ink,
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+      (1..5).forEach { value ->
+        PixelChip(
+          label = "${value}★",
+          selected = value <= stars,
+          onClick = { stars = value },
+          modifier = Modifier.weight(1f),
         )
       }
-    },
-    confirmButton = {
-      Button(onClick = { onSave(stars, comment) }) {
-        Text("Lưu đánh giá")
-      }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Hủy") }
-    },
-  )
+    }
+    OutlinedTextField(
+      value = comment,
+      onValueChange = { comment = it },
+      label = { Text("Nhận xét ngắn (tùy chọn)") },
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      PixelButton(
+        text = "HỦY",
+        onClick = onDismiss,
+        containerColor = colors.surface,
+        contentColor = colors.ink,
+        modifier = Modifier.weight(1f),
+      )
+      PixelButton(
+        text = "LƯU (+15 XP)",
+        onClick = { onSave(stars, comment) },
+        containerColor = colors.teal,
+        contentColor = Color.White,
+        modifier = Modifier.weight(1f),
+      )
+    }
+  }
 }
 
 @Composable
@@ -1488,6 +1598,7 @@ private fun AddPlaceManualDialog(
   onDismiss: () -> Unit,
   onAdd: (String, String, PlaceCategory, String?, String?, List<String>, Boolean) -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   var name by remember { mutableStateOf("") }
   var address by remember { mutableStateOf("") }
   var dish by remember { mutableStateOf("") }
@@ -1498,99 +1609,117 @@ private fun AddPlaceManualDialog(
 
   val presetTags = listOf("Đi chơi", "Trong nhà", "Ngoài trời", "Nhóm bạn", "Hẹn hò", "Tối/Đêm")
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Thêm địa điểm / hoạt động") },
-    text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        OutlinedTextField(
-          value = name,
-          onValueChange = { name = it },
-          label = { Text("Tên quán / hoạt động *") },
-          singleLine = true,
-        )
-        OutlinedTextField(
-          value = address,
-          onValueChange = { address = it },
-          label = { Text("Địa chỉ *") },
-          singleLine = true,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          PixelChip(
-            label = "Quán ăn",
-            selected = category == PlaceCategory.FOOD,
-            onClick = { category = PlaceCategory.FOOD },
-          )
-          PixelChip(
-            label = "Nước / Đi chơi",
-            selected = category == PlaceCategory.HANGOUT,
-            onClick = { category = PlaceCategory.HANGOUT },
-          )
-        }
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-          horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-          presetTags.forEach { tag ->
-            val active = tag in selectedTags
-            PixelChip(
-              label = "#$tag",
-              selected = active,
-              onClick = {
-                selectedTags = if (active) selectedTags - tag else selectedTags + tag
-              },
-            )
-          }
-        }
-        OutlinedTextField(
-          value = dish,
-          onValueChange = { dish = it },
-          label = { Text("Món / hoạt động / ghi chú (tùy chọn)") },
-          singleLine = true,
-        )
-        OutlinedTextField(
-          value = reviewUrl,
-          onValueChange = { reviewUrl = it },
-          label = { Text("Link review TikTok/FB (tùy chọn)") },
-          singleLine = true,
+  PixelDialogWindow(
+    title = "THÊM ĐỊA ĐIỂM / HOẠT ĐỘNG",
+    headerColor = colors.teal,
+    headerTextColor = Color.White,
+    onDismiss = onDismiss,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = { Text("Tên quán / hoạt động *") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      OutlinedTextField(
+        value = address,
+        onValueChange = { address = it },
+        label = { Text("Địa chỉ *") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        PixelChip(
+          label = "Quán ăn",
+          selected = category == PlaceCategory.FOOD,
+          onClick = { category = PlaceCategory.FOOD },
+          modifier = Modifier.weight(1f),
         )
         PixelChip(
-          label = if (syncToSheet) "Ghi vào Google Sheet ✓" else "Ghi thêm vào Google Sheet",
-          selected = syncToSheet,
-          onClick = {
-            if (isGoogleSignedIn) {
-              syncToSheet = !syncToSheet
-            }
-          },
-          selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+          label = "Nước / Đi chơi",
+          selected = category == PlaceCategory.HANGOUT,
+          onClick = { category = PlaceCategory.HANGOUT },
+          modifier = Modifier.weight(1f),
         )
-        if (!isGoogleSignedIn) {
-          Text(
-            text = "(Đăng nhập Google trong ☰ để bật ghi ngược vào Sheet)",
-            style = MaterialTheme.typography.labelSmall,
+      }
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        presetTags.forEach { tag ->
+          val active = tag in selectedTags
+          PixelChip(
+            label = "#$tag",
+            selected = active,
+            onClick = {
+              selectedTags = if (active) selectedTags - tag else selectedTags + tag
+            },
           )
         }
       }
-    },
-    confirmButton = {
-      Button(
+      OutlinedTextField(
+        value = dish,
+        onValueChange = { dish = it },
+        label = { Text("Món / hoạt động / ghi chú (tùy chọn)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      OutlinedTextField(
+        value = reviewUrl,
+        onValueChange = { reviewUrl = it },
+        label = { Text("Link review TikTok/FB (tùy chọn)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      PixelChip(
+        label = if (syncToSheet) "Ghi vào Google Sheet ✓" else "Ghi thêm vào Google Sheet",
+        selected = syncToSheet,
         onClick = {
-          onAdd(name, address, category, reviewUrl, dish, selectedTags.toList(), syncToSheet)
+          if (isGoogleSignedIn) {
+            syncToSheet = !syncToSheet
+          }
         },
-        enabled = name.isNotBlank() && address.isNotBlank(),
-      ) {
-        Text("Lưu")
+        selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
+      )
+      if (!isGoogleSignedIn) {
+        Text(
+          text = "(Đăng nhập Google trong ☰ để bật ghi ngược vào Sheet)",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 10.sp,
+          color = colors.muted,
+        )
       }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Hủy") }
-    },
-  )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PixelButton(
+          text = "HỦY",
+          onClick = onDismiss,
+          containerColor = colors.surface,
+          contentColor = colors.ink,
+          modifier = Modifier.weight(1f),
+        )
+        PixelButton(
+          text = "LƯU",
+          enabled = name.isNotBlank() && address.isNotBlank(),
+          onClick = {
+            onAdd(name, address, category, reviewUrl, dish, selectedTags.toList(), syncToSheet)
+          },
+          modifier = Modifier.weight(1f),
+        )
+      }
+    }
+  }
 }
 
 @Composable
@@ -1602,71 +1731,93 @@ private fun ImportSheetDialog(
   onDismiss: () -> Unit,
   onAddAndImport: (String, String) -> Unit,
 ) {
+  val colors = LocalPixelColors.current
   var sheetName by remember { mutableStateOf("") }
   var sheetUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Quản lý bộ Google Sheet") },
-    text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Text(
-          text = "Chọn nhanh bộ Sheet đã lưu:",
-          style = MaterialTheme.typography.labelMedium,
-        )
-        profiles.forEach { profile ->
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
+  PixelDialogWindow(
+    title = "QUẢN LÝ BỘ GOOGLE SHEET",
+    headerColor = colors.gold,
+    onDismiss = onDismiss,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      Text(
+        text = "Chọn nhanh bộ Sheet đã lưu:",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = colors.ink,
+      )
+      profiles.forEach { profile ->
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          PixelChip(
+            label = profile.name,
+            selected = profile.url == currentUrl,
+            onClick = { onSelectProfile(profile) },
+            modifier = Modifier.weight(1f),
+          )
+          if (profiles.size > 1) {
             PixelChip(
-              label = profile.name,
-              selected = profile.url == currentUrl,
-              onClick = { onSelectProfile(profile) },
-              modifier = Modifier.weight(1f),
+              label = "Xóa",
+              selected = false,
+              onClick = { onDeleteProfile(profile.id) },
             )
-            if (profiles.size > 1) {
-              TextButton(onClick = { onDeleteProfile(profile.id) }) {
-                Text("Xóa", color = PixelPalette.Coral)
-              }
-            }
           }
         }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-          text = "Hoặc thêm bộ Sheet mới:",
-          style = MaterialTheme.typography.labelMedium,
-        )
-        OutlinedTextField(
-          value = sheetName,
-          onValueChange = { sheetName = it },
-          label = { Text("Tên gợi nhớ (vd: Nha Trang, Cafe)") },
-          singleLine = true,
-        )
-        OutlinedTextField(
-          value = sheetUrl,
-          onValueChange = { sheetUrl = it },
-          label = { Text("Link Google Sheet") },
-          maxLines = 3,
-        )
       }
-    },
-    confirmButton = {
-      Button(
-        onClick = { onAddAndImport(sheetName, sheetUrl) },
-        enabled = sheetUrl.isNotBlank(),
+      Spacer(modifier = Modifier.height(2.dp))
+      Text(
+        text = "Hoặc thêm bộ Sheet mới:",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = colors.ink,
+      )
+      OutlinedTextField(
+        value = sheetName,
+        onValueChange = { sheetName = it },
+        label = { Text("Tên gợi nhớ (vd: Nha Trang, Cafe)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      OutlinedTextField(
+        value = sheetUrl,
+        onValueChange = { sheetUrl = it },
+        label = { Text("Link Google Sheet") },
+        maxLines = 3,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Text("Lưu & Tải")
+        PixelButton(
+          text = "ĐÓNG",
+          onClick = onDismiss,
+          containerColor = colors.surface,
+          contentColor = colors.ink,
+          modifier = Modifier.weight(1f),
+        )
+        PixelButton(
+          text = "LƯU & TẢI",
+          enabled = sheetUrl.isNotBlank(),
+          onClick = { onAddAndImport(sheetName, sheetUrl) },
+          containerColor = colors.teal,
+          contentColor = Color.White,
+          modifier = Modifier.weight(1f),
+        )
       }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Đóng") }
-    },
-  )
+    }
+  }
 }
 
 @Composable
@@ -1681,67 +1832,81 @@ private fun GoogleAccountDialog(
   onSignOut: () -> Unit,
   onDismiss: () -> Unit,
 ) {
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text("Tài khoản & Google Cloud") },
-    text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        if (user == null) {
+  val colors = LocalPixelColors.current
+  PixelDialogWindow(
+    title = "TÀI KHOẢN & CLOUD",
+    headerColor = colors.blue,
+    headerTextColor = Color.White,
+    onDismiss = onDismiss,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      if (user == null) {
+        Text(
+          text = "Đăng nhập Google để tải dữ liệu ($placeCount quán) lên Google Drive Cloud của bạn.",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = colors.ink,
+        )
+        PixelButton(
+          text = "ĐĂNG NHẬP GOOGLE",
+          onClick = onGoogleSignIn,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      } else {
+        Text(
+          text = "Tài khoản: ${user.displayName}",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 13.sp,
+          color = colors.ink,
+        )
+        user.email?.let {
           Text(
-            text = "Đăng nhập Google để tải dữ liệu quán ($placeCount quán) lên Google Drive Cloud của bạn.",
-            style = MaterialTheme.typography.bodyMedium,
-          )
-          Button(
-            onClick = onGoogleSignIn,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text("Đăng nhập bằng Google")
-          }
-        } else {
-          Text(
-            text = "Tài khoản: ${user.displayName}",
-            fontWeight = FontWeight.Bold,
-          )
-          user.email?.let {
-            Text(text = it, style = MaterialTheme.typography.bodySmall)
-          }
-          Button(
-            onClick = onUploadCloud,
-            enabled = !isCloudBusy,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text(if (isCloudBusy) "Đang xử lý..." else "Tải lên Google Cloud ($placeCount quán)")
-          }
-          OutlinedButton(
-            onClick = onRestoreCloud,
-            enabled = !isCloudBusy,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text("Khôi phục từ Google Cloud")
-          }
-          OutlinedButton(
-            onClick = onSignOut,
-            modifier = Modifier.fillMaxWidth(),
-          ) {
-            Text("Đăng xuất")
-          }
-        }
-        authMessage?.let { msg ->
-          Text(
-            text = msg,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.primary,
+            text = it,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.muted,
           )
         }
+        PixelButton(
+          text = if (isCloudBusy) "ĐANG XỬ LÝ..." else "TẢI LÊN CLOUD ($placeCount)",
+          onClick = onUploadCloud,
+          enabled = !isCloudBusy,
+          containerColor = colors.teal,
+          contentColor = Color.White,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        PixelButton(
+          text = "KHÔI PHỤC TỪ CLOUD",
+          onClick = onRestoreCloud,
+          enabled = !isCloudBusy,
+          containerColor = colors.surface,
+          contentColor = colors.ink,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        PixelButton(
+          text = "ĐĂNG XUẤT",
+          onClick = onSignOut,
+          containerColor = colors.coral,
+          contentColor = Color.White,
+          modifier = Modifier.fillMaxWidth(),
+        )
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) { Text("Đóng") }
-    },
-  )
+      authMessage?.let { msg ->
+        Text(
+          text = msg,
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = colors.teal,
+        )
+      }
+    }
+  }
 }
 
 private fun openGoogleMapsDirections(context: Context, place: Place): String? {
@@ -1789,90 +1954,102 @@ private fun ComboTourDialog(
   onDismiss: () -> Unit,
 ) {
   val colors = LocalPixelColors.current
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = {
+  val context = LocalContext.current
+
+  PixelDialogWindow(
+    title = "COMBO LỊCH TRÌNH 3 MÓN",
+    headerColor = colors.purple,
+    headerTextColor = Color.White,
+    onDismiss = onDismiss,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
       Text(
-        text = "COMBO LỊCH TRÌNH 3 MÓN",
+        text = "Gợi ý chuỗi Ăn → Uống → Đi chơi gần nhau (<3 km):",
         fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 15.sp,
+        fontSize = 11.sp,
+        color = colors.muted,
       )
-    },
-    text = {
-      Column(
-        modifier = Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
+      if (stops.isEmpty()) {
         Text(
-          text = "Gợi ý chuỗi Ăn → Uống → Đi chơi gần nhau (<3 km):",
+          text = "Bấm Quay Combo để tạo lịch trình!",
           fontFamily = FontFamily.Monospace,
-          fontSize = 11.sp,
-          color = colors.muted,
+          fontSize = 12.sp,
+          color = colors.ink,
         )
-        if (stops.isEmpty()) {
-          Text(
-            text = "Bấm Quay Combo để tạo lịch trình!",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-          )
-        } else {
-          stops.forEachIndexed { idx, stop ->
-            PixelPanel(
-              modifier = Modifier.fillMaxWidth(),
-              backgroundColor = colors.surface,
-              shadowOffset = 2.dp,
-              contentPadding = PaddingValues(10.dp),
-            ) {
-              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                  text = stop.stepLabel,
-                  fontFamily = FontFamily.Monospace,
-                  fontWeight = FontWeight.ExtraBold,
-                  fontSize = 11.sp,
-                  color = colors.teal,
+      } else {
+        stops.forEachIndexed { idx, stop ->
+          PixelPanel(
+            modifier = Modifier.fillMaxWidth(),
+            backgroundColor = colors.surface,
+            shadowOffset = 2.dp,
+            contentPadding = PaddingValues(10.dp),
+          ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+              Text(
+                text = stop.stepLabel,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 11.sp,
+                color = colors.teal,
+              )
+              Text(
+                text = stop.candidate.place.name,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = colors.ink,
+              )
+              Text(
+                text = stop.candidate.place.address,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                color = colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+              Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PixelChip(
+                  label = "Đổi bước này",
+                  selected = false,
+                  onClick = { onRerollStep(idx) },
                 )
-                Text(
-                  text = stop.candidate.place.name,
-                  fontFamily = FontFamily.Monospace,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = 13.sp,
-                  color = colors.ink,
+                PixelChip(
+                  label = "Chỉ đường ↗",
+                  selected = true,
+                  selectedColor = colors.teal.copy(alpha = 0.35f),
+                  onClick = { onOpenMaps(stop.candidate.place) },
                 )
-                Text(
-                  text = stop.candidate.place.address,
-                  fontFamily = FontFamily.Monospace,
-                  fontSize = 10.sp,
-                  color = colors.muted,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                  PixelChip(
-                    label = "Đổi bước này",
-                    selected = false,
-                    onClick = { onRerollStep(idx) },
-                  )
-                  PixelChip(
-                    label = "Chỉ đường ↗",
-                    selected = true,
-                    selectedColor = colors.teal.copy(alpha = 0.35f),
-                    onClick = { onOpenMaps(stop.candidate.place) },
-                  )
-                }
               }
             }
           }
         }
       }
-    },
-    confirmButton = {
-      Button(onClick = onSpinCombo) { Text("Quay lại cả Combo") }
-    },
-    dismissButton = {
-      TextButton(onClick = onDismiss) { Text("Đóng") }
-    },
-  )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        if (stops.isNotEmpty()) {
+          PixelButton(
+            text = "CHIA SẺ ↗",
+            onClick = { shareComboTour(context, stops) },
+            containerColor = colors.blue,
+            contentColor = Color.White,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        PixelButton(
+          text = "QUAY LẠI COMBO",
+          onClick = onSpinCombo,
+          modifier = Modifier.weight(1.2f),
+        )
+      }
+    }
+  }
 }
 
 @Composable
@@ -1901,131 +2078,146 @@ private fun PassportDialog(
     if (comboCount >= 1) add("🗺️ Bậc thầy Combo ($comboCount)")
   }
 
-  AlertDialog(
-    onDismissRequest = onDismiss,
-    title = {
-      Text(
-        text = "HỘ CHIẾU PIXEL • Lv.$level",
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 15.sp,
-      )
-    },
-    text = {
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+  PixelDialogWindow(
+    title = "HỘ CHIẾU PIXEL • Lv.$level",
+    headerColor = colors.gold,
+    onDismiss = onDismiss,
+  ) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      PixelPanel(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = colors.surface,
+        shadowOffset = 2.dp,
+        contentPadding = PaddingValues(10.dp),
       ) {
-        PixelPanel(
-          modifier = Modifier.fillMaxWidth(),
-          backgroundColor = colors.surface,
-          shadowOffset = 2.dp,
-          contentPadding = PaddingValues(10.dp),
-        ) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              text = "Danh hiệu: $rankTitle",
-              fontFamily = FontFamily.Monospace,
-              fontWeight = FontWeight.Bold,
-              fontSize = 12.sp,
-              color = colors.gold,
-            )
-            Text(
-              text = "XP: $questXp (${questXp % 100}/100 lên cấp) • Quest xong: $questsDone",
-              fontFamily = FontFamily.Monospace,
-              fontSize = 10.sp,
-              color = colors.ink,
-            )
-            Text(
-              text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm",
-              fontFamily = FontFamily.Monospace,
-              fontSize = 10.sp,
-              color = colors.muted,
-            )
-          }
-        }
-
-        if (badges.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Text(
-            text = "Huy hiệu đã mở khóa:",
+            text = "Danh hiệu: $rankTitle",
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
+            fontSize = 12.sp,
+            color = colors.gold,
+          )
+          PixelProgressBar(
+            progress = (questXp % 100) / 100f,
+            fillColor = colors.teal,
+          )
+          Text(
+            text = "XP: $questXp (${questXp % 100}/100 lên cấp) • Quest xong: $questsDone",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
             color = colors.ink,
           )
-          badges.forEach { b ->
-            Text(
-              text = b,
-              fontFamily = FontFamily.Monospace,
-              fontSize = 11.sp,
-              color = colors.teal,
-            )
-          }
+          Text(
+            text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            color = colors.muted,
+          )
         }
+      }
 
+      if (badges.isNotEmpty()) {
         Text(
-          text = "Nhật ký đã đến (${visited.size}):",
+          text = "Huy hiệu đã mở khóa:",
           fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.Bold,
           fontSize = 11.sp,
           color = colors.ink,
         )
-        if (visited.isEmpty()) {
+        badges.forEach { b ->
           Text(
-            text = "Chưa có địa điểm nào được xác nhận \"Đã đến\".",
+            text = b,
             fontFamily = FontFamily.Monospace,
             fontSize = 11.sp,
-            color = colors.muted,
+            color = colors.teal,
           )
-        } else {
-          visited.take(15).forEach { place ->
-            PixelPanel(
+        }
+      }
+
+      Text(
+        text = "Nhật ký đã đến (${visited.size}):",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = colors.ink,
+      )
+      if (visited.isEmpty()) {
+        Text(
+          text = "Chưa có địa điểm nào được xác nhận \"Đã đến\".",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = colors.muted,
+        )
+      } else {
+        visited.take(15).forEach { place ->
+          PixelPanel(
+            modifier = Modifier.fillMaxWidth(),
+            backgroundColor = colors.surface,
+            shadowOffset = 1.dp,
+            contentPadding = PaddingValues(8.dp),
+          ) {
+            Row(
               modifier = Modifier.fillMaxWidth(),
-              backgroundColor = colors.surface,
-              shadowOffset = 1.dp,
-              contentPadding = PaddingValues(8.dp),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(
-                    text = place.name,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = colors.ink,
-                  )
-                  place.notes?.let { n ->
-                    Text(
-                      text = n,
-                      fontFamily = FontFamily.Monospace,
-                      fontSize = 10.sp,
-                      color = colors.muted,
-                      maxLines = 2,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                  }
-                }
-                PixelChip(
-                  label = "Đi lại",
-                  selected = false,
-                  onClick = { onOpenMaps(place) },
+              Column(modifier = Modifier.weight(1f)) {
+                Text(
+                  text = place.name,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 11.sp,
+                  color = colors.ink,
                 )
+                place.notes?.let { n ->
+                  Text(
+                    text = n,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    color = colors.muted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                }
               }
+              PixelChip(
+                label = "Đi lại",
+                selected = false,
+                onClick = { onOpenMaps(place) },
+              )
             }
           }
         }
       }
-    },
-    confirmButton = {
-      TextButton(onClick = onDismiss) { Text("Đóng") }
-    },
-  )
+      PixelButton(
+        text = "ĐÓNG",
+        onClick = onDismiss,
+        containerColor = colors.surface,
+        contentColor = colors.ink,
+        modifier = Modifier.fillMaxWidth(),
+      )
+    }
+  }
+}
+
+private fun shareComboTour(context: Context, stops: List<ComboStop>) {
+  val lines = stops.joinToString("\n") { stop ->
+    "${stop.stepLabel}: ${stop.candidate.place.name} (${stop.candidate.place.address})"
+  }
+  val text = "Lịch trình J1IT hôm nay:\n$lines"
+  val intent = Intent(Intent.ACTION_SEND).apply {
+    type = "text/plain"
+    putExtra(Intent.EXTRA_TEXT, text)
+  }
+  runCatching {
+    context.startActivity(Intent.createChooser(intent, "Chia sẻ Combo lịch trình"))
+  }
 }
 
 private fun sharePlaceText(context: Context, place: Place) {

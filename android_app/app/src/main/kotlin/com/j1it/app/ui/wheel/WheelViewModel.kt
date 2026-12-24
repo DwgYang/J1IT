@@ -17,6 +17,7 @@ import com.j1it.app.sync.DriveAuthOutcome
 import com.j1it.app.sync.GoogleAuthHelper
 import com.j1it.app.sync.GoogleDriveBackup
 import com.j1it.app.sync.GoogleSheetWriter
+import com.j1it.app.sync.ReminderScheduler
 import com.j1it.app.sync.SheetProfile
 import com.j1it.app.sync.SignedInUser
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +57,7 @@ data class WheelUiState(
   val onlyUnvisited: Boolean = false,
   val soundEnabled: Boolean = true,
   val isDarkMode: Boolean = false,
+  val isReminderEnabled: Boolean = false,
   val excludedIds: List<String> = emptyList(),
   val pickedCandidate: WheelCandidate? = null,
   val pickedIndex: Int? = null,
@@ -108,6 +110,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
         sheetUrl = savedSheet,
         sheetProfiles = profiles,
         isDarkMode = darkMode,
+        isReminderEnabled = AuthPrefs.isReminderEnabled(application),
         questXp = AuthPrefs.getQuestXp(application),
         questsDone = AuthPrefs.getQuestsDone(application),
         comboCount = AuthPrefs.getComboCount(application),
@@ -124,6 +127,26 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     val next = !_uiState.value.isDarkMode
     AuthPrefs.setDarkMode(getApplication(), next)
     _uiState.update { it.copy(isDarkMode = next) }
+  }
+
+  fun setReminderEnabled(enabled: Boolean) {
+    val ctx = getApplication<Application>()
+    AuthPrefs.setReminderEnabled(ctx, enabled)
+    if (enabled) {
+      ReminderScheduler.scheduleDailyReminders(ctx)
+    } else {
+      ReminderScheduler.cancelReminders(ctx)
+    }
+    _uiState.update {
+      it.copy(
+        isReminderEnabled = enabled,
+        statusMessage = if (enabled) {
+          "Đã bật nhắc giờ ăn lúc 11:30 & 18:00 mỗi ngày ⏰"
+        } else {
+          "Đã tắt nhắc giờ ăn."
+        },
+      )
+    }
   }
 
   fun refreshGpsLocation() {
