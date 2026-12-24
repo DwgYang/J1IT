@@ -28,6 +28,9 @@ object AuthPrefs {
   private const val KEY_SHEET_URL = "sheet_url"
   private const val KEY_SHEET_PROFILES = "sheet_profiles"
   private const val KEY_DARK_MODE = "dark_mode"
+  private const val KEY_QUEST_XP = "quest_xp"
+  private const val KEY_QUESTS_DONE = "quests_done"
+  private const val KEY_COMBO_COUNT = "combo_count"
   const val DEFAULT_BACKEND_URL = "http://10.0.2.2:8080"
 
   fun getUser(context: Context): SignedInUser? {
@@ -119,17 +122,54 @@ object AuthPrefs {
       .apply()
   }
 
+  fun getQuestXp(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_QUEST_XP, 0)
+
+  fun addQuestXp(context: Context, deltaXp: Int): Int {
+    val next = getQuestXp(context) + deltaXp
+    val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    prefs.edit()
+      .putInt(KEY_QUEST_XP, next)
+      .putInt(KEY_QUESTS_DONE, prefs.getInt(KEY_QUESTS_DONE, 0) + 1)
+      .apply()
+    return next
+  }
+
+  fun getQuestsDone(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_QUESTS_DONE, 0)
+
+  fun getComboCount(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_COMBO_COUNT, 0)
+
+  fun incrementComboCount(context: Context): Int {
+    val next = getComboCount(context) + 1
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putInt(KEY_COMBO_COUNT, next)
+      .apply()
+    return next
+  }
+
   fun clear(context: Context) {
     val sheet = getSheetUrl(context)
     val profiles = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
       .getString(KEY_SHEET_PROFILES, null)
     val dark = isDarkMode(context)
+    val xp = getQuestXp(context)
+    val qDone = getQuestsDone(context)
+    val combos = getComboCount(context)
     context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
       .edit()
       .clear()
       .putString(KEY_SHEET_URL, sheet)
       .putString(KEY_SHEET_PROFILES, profiles)
       .putBoolean(KEY_DARK_MODE, dark)
+      .putInt(KEY_QUEST_XP, xp)
+      .putInt(KEY_QUESTS_DONE, qDone)
+      .putInt(KEY_COMBO_COUNT, combos)
       .apply()
   }
 }

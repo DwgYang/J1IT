@@ -10,7 +10,20 @@ pub fn parse_sheet_csv(csv_text: &str) -> Vec<NewPlace> {
 
     let headers: Vec<String> = rows[0].iter().map(|h| normalize_header(h)).collect();
     let idx_name = find_col(&headers, &["quan an", "ten quan", "name", "place", "dia diem"]);
-    let idx_dish = find_col(&headers, &["mon an", "mon", "dish", "food", "loai"]);
+    let idx_dish = find_col(&headers, &["mon an", "mon", "dish", "food"]);
+    let idx_tag = find_col(
+        &headers,
+        &[
+            "the loai",
+            "hoat dong",
+            "activity",
+            "tag",
+            "loai",
+            "khong gian",
+            "gia",
+            "gio",
+        ],
+    );
     let idx_addr = find_col(&headers, &["dia chi", "address", "location"]);
     let idx_link = find_col(&headers, &["link rview", "link review", "link", "tiktok", "url"]);
     let idx_rating = find_col(&headers, &["danh gia", "rating", "score"]);
@@ -38,6 +51,10 @@ pub fn parse_sheet_csv(csv_text: &str) -> Vec<NewPlace> {
             .and_then(|i| row.get(i))
             .map(|s| clean_cell(s))
             .filter(|s| !s.is_empty());
+        let tag = idx_tag
+            .and_then(|i| row.get(i))
+            .map(|s| clean_cell(s))
+            .filter(|s| !s.is_empty());
         let raw_link = idx_link
             .and_then(|i| row.get(i))
             .map(|s| clean_cell(s))
@@ -55,11 +72,15 @@ pub fn parse_sheet_csv(csv_text: &str) -> Vec<NewPlace> {
             .map(|s| clean_cell(s))
             .filter(|s| !s.is_empty());
 
-        let category = classify_food_or_drink(&name, dish.as_deref(), extra_note.as_deref());
+        let category =
+            classify_food_or_drink(&name, dish.as_deref(), tag.as_deref(), extra_note.as_deref());
 
         let mut note_parts = Vec::new();
         if let Some(d) = dish {
             note_parts.push(format!("Món: {d}"));
+        }
+        if let Some(t) = tag {
+            note_parts.push(format!("Tag: {t}"));
         }
         if let Some(r) = rating {
             if r != "0" {
@@ -96,14 +117,20 @@ pub fn parse_sheet_csv(csv_text: &str) -> Vec<NewPlace> {
     places
 }
 
-fn classify_food_or_drink(name: &str, dish: Option<&str>, notes: Option<&str>) -> PlaceCategory {
+fn classify_food_or_drink(
+    name: &str,
+    dish: Option<&str>,
+    tag: Option<&str>,
+    notes: Option<&str>,
+) -> PlaceCategory {
     let combined = format!(
-        "{} {} {}",
+        "{} {} {} {}",
         name.to_lowercase(),
         dish.unwrap_or("").to_lowercase(),
+        tag.unwrap_or("").to_lowercase(),
         notes.unwrap_or("").to_lowercase()
     );
-    let drink_keywords = [
+    let hangout_keywords = [
         "cà phê",
         "ca phe",
         "cafe",
@@ -123,9 +150,35 @@ fn classify_food_or_drink(name: &str, dish: Option<&str>, notes: Option<&str>) -
         "nước mía",
         "bar",
         "pub",
+        "lounge",
         "bia",
+        "bida",
+        "bowling",
+        "karaoke",
+        "xem phim",
+        "rạp phim",
+        "rap phim",
+        "cinema",
+        "công viên",
+        "cong vien",
+        "bảo tàng",
+        "bao tang",
+        "boardgame",
+        "board game",
+        "gaming",
+        "du lịch",
+        "du lich",
+        "chill",
+        "hồ bơi",
+        "ho boi",
+        "thể thao",
+        "the thao",
+        "đi chơi",
+        "di choi",
+        "vui chơi",
+        "vui choi",
     ];
-    if drink_keywords.iter().any(|kw| combined.contains(kw)) {
+    if hangout_keywords.iter().any(|kw| combined.contains(kw)) {
         PlaceCategory::Hangout
     } else {
         PlaceCategory::Food

@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -145,6 +146,8 @@ private fun WheelScreenContent(
   var showAddPlaceDialog by remember { mutableStateOf(false) }
   var showPlacesSheet by remember { mutableStateOf(false) }
   var showAccountDialog by remember { mutableStateOf(false) }
+  var showComboDialog by remember { mutableStateOf(false) }
+  var showPassportDialog by remember { mutableStateOf(false) }
   var showMenu by remember { mutableStateOf(false) }
   var ratingTargetPlace by remember { mutableStateOf<Place?>(null) }
   var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
@@ -336,6 +339,38 @@ private fun WheelScreenContent(
               DropdownMenuItem(
                 text = {
                   Text(
+                    text = "Combo lịch trình 3 món",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.ink,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  showComboDialog = true
+                  if (uiState.comboTour.isEmpty()) {
+                    viewModel.spinComboTour()
+                  }
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  val lv = 1 + uiState.questXp / 100
+                  Text(
+                    text = "Hộ chiếu Pixel (Lv.$lv)",
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = colors.gold,
+                  )
+                },
+                onClick = {
+                  showMenu = false
+                  showPassportDialog = true
+                },
+              )
+              DropdownMenuItem(
+                text = {
+                  Text(
                     text = "Làm mới vòng quay",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -511,13 +546,18 @@ private fun WheelScreenContent(
 
         WheelFilterPanel(
           selectedCategory = uiState.selectedCategory,
+          selectedTag = uiState.selectedTag,
+          availableTags = uiState.availableTags,
           maxRadiusKm = uiState.maxRadiusKm,
           onlyUnvisited = uiState.onlyUnvisited,
+          excludedCount = uiState.excludedIds.size,
           hasRealGps = uiState.hasRealGps,
           isLocating = uiState.isLocating,
           onSelectCategory = viewModel::setCategory,
+          onSelectTag = viewModel::setTagFilter,
           onSelectRadius = viewModel::setRadiusKm,
           onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
+          onResetExclusions = viewModel::resetExclusions,
           onRefreshGps = {
             if (LocationHelper.hasLocationPermission(context)) {
               viewModel.refreshGpsLocation()
@@ -601,6 +641,8 @@ private fun WheelScreenContent(
     ) {
       EatOrSkipPopup(
         candidate = result,
+        activeQuest = uiState.activeQuest,
+        onCompleteQuest = viewModel::completeActiveQuest,
         onSkip = {
           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           SoundFeedback.playDisappointed(uiState.soundEnabled)
@@ -684,9 +726,12 @@ private fun WheelScreenContent(
         ) {
           items(shownPlaces, key = { it.id }) { place ->
             val isVisited = place.notes.orEmpty().contains("Đã đến", ignoreCase = true)
+            val isBanned = place.id in uiState.excludedIds
             SavedPlaceRow(
               place = place,
               isVisited = isVisited,
+              isBanned = isBanned,
+              onToggleBan = { viewModel.toggleBanPlace(place.id) },
               onToggleVisited = {
                 if (isVisited) {
                   viewModel.setPlaceVisited(place.id, false)
@@ -718,10 +763,37 @@ private fun WheelScreenContent(
     AddPlaceManualDialog(
       isGoogleSignedIn = uiState.currentUser != null,
       onDismiss = { showAddPlaceDialog = false },
-      onAdd = { name, addr, cat, review, dish, syncToSheet ->
-        viewModel.addPlaceManual(name, addr, cat, review, dish, syncToSheet)
+      onAdd = { name, addr, cat, review, dish, tags, syncToSheet ->
+        viewModel.addPlaceManual(name, addr, cat, review, dish, tags, syncToSheet)
         showAddPlaceDialog = false
       },
+    )
+  }
+
+  if (showComboDialog) {
+    ComboTourDialog(
+      stops = uiState.comboTour,
+      onSpinCombo = viewModel::spinComboTour,
+      onRerollStep = viewModel::rerollComboStep,
+      onOpenMaps = { place ->
+        val err = openGoogleMapsDirections(context, place)
+        if (err != null) localAlert = err
+      },
+      onDismiss = { showComboDialog = false },
+    )
+  }
+
+  if (showPassportDialog) {
+    PassportDialog(
+      allPlaces = uiState.allPlaces,
+      questXp = uiState.questXp,
+      questsDone = uiState.questsDone,
+      comboCount = uiState.comboCount,
+      onOpenMaps = { place ->
+        val err = openGoogleMapsDirections(context, place)
+        if (err != null) localAlert = err
+      },
+      onDismiss = { showPassportDialog = false },
     )
   }
 
@@ -782,13 +854,18 @@ private fun WheelScreenContent(
 @Composable
 private fun WheelFilterPanel(
   selectedCategory: PlaceCategory?,
+  selectedTag: String?,
+  availableTags: List<String>,
   maxRadiusKm: Double,
   onlyUnvisited: Boolean,
+  excludedCount: Int,
   hasRealGps: Boolean,
   isLocating: Boolean,
   onSelectCategory: (PlaceCategory?) -> Unit,
+  onSelectTag: (String?) -> Unit,
   onSelectRadius: (Double) -> Unit,
   onToggleUnvisited: () -> Unit,
+  onResetExclusions: () -> Unit,
   onRefreshGps: () -> Unit,
 ) {
   val colors = LocalPixelColors.current
@@ -856,6 +933,32 @@ private fun WheelFilterPanel(
             selectedColor = colors.teal.copy(alpha = 0.35f),
             modifier = Modifier.weight(1f),
           )
+        }
+      }
+
+      if (availableTags.isNotEmpty() || excludedCount > 0) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+          if (excludedCount > 0) {
+            PixelChip(
+              label = "Đã ẩn $excludedCount ✕",
+              selected = true,
+              selectedColor = colors.coral.copy(alpha = 0.35f),
+              onClick = onResetExclusions,
+            )
+          }
+          availableTags.forEach { tag ->
+            PixelChip(
+              label = "#$tag",
+              selected = selectedTag == tag,
+              selectedColor = colors.gold.copy(alpha = 0.5f),
+              onClick = { onSelectTag(if (selectedTag == tag) null else tag) },
+            )
+          }
         }
       }
     }
@@ -1019,6 +1122,8 @@ private fun LuckyWheelWithCenterButton(
 @Composable
 private fun EatOrSkipPopup(
   candidate: WheelCandidate,
+  activeQuest: String?,
+  onCompleteQuest: () -> Unit,
   onSkip: () -> Unit,
   onEat: () -> Unit,
   onShare: () -> Unit,
@@ -1117,6 +1222,44 @@ private fun EatOrSkipPopup(
           overflow = TextOverflow.Ellipsis,
           modifier = Modifier.clickable { onOpenUrl(httpUrl) },
         )
+      }
+
+      activeQuest?.let { quest ->
+        PixelPanel(
+          modifier = Modifier.fillMaxWidth(),
+          backgroundColor = colors.surface,
+          shadowOffset = 2.dp,
+          contentPadding = PaddingValues(8.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "MINI QUEST (+20 XP)",
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 10.sp,
+                color = colors.gold,
+              )
+              Text(
+                text = quest,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                color = colors.ink,
+              )
+            }
+            Spacer(modifier = Modifier.width(6.dp))
+            PixelChip(
+              label = "Xong!",
+              selected = true,
+              selectedColor = colors.teal.copy(alpha = 0.4f),
+              onClick = onCompleteQuest,
+            )
+          }
+        }
       }
 
       Spacer(modifier = Modifier.height(4.dp))
@@ -1221,6 +1364,8 @@ private fun ReactionOverlay(type: ReactionType) {
 private fun SavedPlaceRow(
   place: Place,
   isVisited: Boolean,
+  isBanned: Boolean,
+  onToggleBan: () -> Unit,
   onToggleVisited: () -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -1270,6 +1415,12 @@ private fun SavedPlaceRow(
           selected = isVisited,
           selectedColor = Color(0xFF40916C).copy(alpha = 0.45f),
           onClick = onToggleVisited,
+        )
+        PixelChip(
+          label = if (isBanned) "Đã ẩn ✕" else "Ẩn hôm nay",
+          selected = isBanned,
+          selectedColor = colors.coral.copy(alpha = 0.35f),
+          onClick = onToggleBan,
         )
         TextButton(onClick = onDelete, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
           Text(
@@ -1335,18 +1486,21 @@ private fun RatePlaceDialog(
 private fun AddPlaceManualDialog(
   isGoogleSignedIn: Boolean,
   onDismiss: () -> Unit,
-  onAdd: (String, String, PlaceCategory, String?, String?, Boolean) -> Unit,
+  onAdd: (String, String, PlaceCategory, String?, String?, List<String>, Boolean) -> Unit,
 ) {
   var name by remember { mutableStateOf("") }
   var address by remember { mutableStateOf("") }
   var dish by remember { mutableStateOf("") }
   var reviewUrl by remember { mutableStateOf("") }
   var category by remember { mutableStateOf(PlaceCategory.FOOD) }
+  var selectedTags by remember { mutableStateOf(setOf<String>()) }
   var syncToSheet by remember { mutableStateOf(false) }
+
+  val presetTags = listOf("Đi chơi", "Trong nhà", "Ngoài trời", "Nhóm bạn", "Hẹn hò", "Tối/Đêm")
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Thêm quán mới") },
+    title = { Text("Thêm địa điểm / hoạt động") },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1355,7 +1509,7 @@ private fun AddPlaceManualDialog(
         OutlinedTextField(
           value = name,
           onValueChange = { name = it },
-          label = { Text("Tên quán *") },
+          label = { Text("Tên quán / hoạt động *") },
           singleLine = true,
         )
         OutlinedTextField(
@@ -1371,15 +1525,32 @@ private fun AddPlaceManualDialog(
             onClick = { category = PlaceCategory.FOOD },
           )
           PixelChip(
-            label = "Quán nước",
+            label = "Nước / Đi chơi",
             selected = category == PlaceCategory.HANGOUT,
             onClick = { category = PlaceCategory.HANGOUT },
           )
         }
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          presetTags.forEach { tag ->
+            val active = tag in selectedTags
+            PixelChip(
+              label = "#$tag",
+              selected = active,
+              onClick = {
+                selectedTags = if (active) selectedTags - tag else selectedTags + tag
+              },
+            )
+          }
+        }
         OutlinedTextField(
           value = dish,
           onValueChange = { dish = it },
-          label = { Text("Món ăn / ghi chú (tùy chọn)") },
+          label = { Text("Món / hoạt động / ghi chú (tùy chọn)") },
           singleLine = true,
         )
         OutlinedTextField(
@@ -1408,7 +1579,9 @@ private fun AddPlaceManualDialog(
     },
     confirmButton = {
       Button(
-        onClick = { onAdd(name, address, category, reviewUrl, dish, syncToSheet) },
+        onClick = {
+          onAdd(name, address, category, reviewUrl, dish, selectedTags.toList(), syncToSheet)
+        },
         enabled = name.isNotBlank() && address.isNotBlank(),
       ) {
         Text("Lưu")
@@ -1605,6 +1778,254 @@ private fun openExternalUrl(context: Context, url: String) {
   runCatching {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
   }
+}
+
+@Composable
+private fun ComboTourDialog(
+  stops: List<ComboStop>,
+  onSpinCombo: () -> Unit,
+  onRerollStep: (Int) -> Unit,
+  onOpenMaps: (Place) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = "COMBO LỊCH TRÌNH 3 MÓN",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 15.sp,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Text(
+          text = "Gợi ý chuỗi Ăn → Uống → Đi chơi gần nhau (<3 km):",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = colors.muted,
+        )
+        if (stops.isEmpty()) {
+          Text(
+            text = "Bấm Quay Combo để tạo lịch trình!",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+          )
+        } else {
+          stops.forEachIndexed { idx, stop ->
+            PixelPanel(
+              modifier = Modifier.fillMaxWidth(),
+              backgroundColor = colors.surface,
+              shadowOffset = 2.dp,
+              contentPadding = PaddingValues(10.dp),
+            ) {
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  text = stop.stepLabel,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.ExtraBold,
+                  fontSize = 11.sp,
+                  color = colors.teal,
+                )
+                Text(
+                  text = stop.candidate.place.name,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  color = colors.ink,
+                )
+                Text(
+                  text = stop.candidate.place.address,
+                  fontFamily = FontFamily.Monospace,
+                  fontSize = 10.sp,
+                  color = colors.muted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                  PixelChip(
+                    label = "Đổi bước này",
+                    selected = false,
+                    onClick = { onRerollStep(idx) },
+                  )
+                  PixelChip(
+                    label = "Chỉ đường ↗",
+                    selected = true,
+                    selectedColor = colors.teal.copy(alpha = 0.35f),
+                    onClick = { onOpenMaps(stop.candidate.place) },
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      Button(onClick = onSpinCombo) { Text("Quay lại cả Combo") }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) { Text("Đóng") }
+    },
+  )
+}
+
+@Composable
+private fun PassportDialog(
+  allPlaces: List<Place>,
+  questXp: Int,
+  questsDone: Int,
+  comboCount: Int,
+  onOpenMaps: (Place) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  val visited = allPlaces.filter { it.notes.orEmpty().contains("Đã đến", ignoreCase = true) }
+  val fiveStars = visited.filter { it.notes.orEmpty().contains("5/5★") }
+  val level = 1 + questXp / 100
+  val rankTitle = when {
+    level >= 5 -> "Huyền thoại ẩm thực"
+    level >= 3 -> "Thổ địa sành sỏi"
+    level >= 2 -> "Nhà thám hiểm"
+    else -> "Tân binh Pixel"
+  }
+  val badges = buildList {
+    if (visited.isNotEmpty()) add("🏅 Khởi hành (${visited.size} nơi)")
+    if (fiveStars.isNotEmpty()) add("⭐ Gu sành ăn (${fiveStars.size} quán 5★)")
+    if (questsDone >= 3) add("🎲 Thợ săn Quest ($questsDone)")
+    if (comboCount >= 1) add("🗺️ Bậc thầy Combo ($comboCount)")
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = {
+      Text(
+        text = "HỘ CHIẾU PIXEL • Lv.$level",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 15.sp,
+      )
+    },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        PixelPanel(
+          modifier = Modifier.fillMaxWidth(),
+          backgroundColor = colors.surface,
+          shadowOffset = 2.dp,
+          contentPadding = PaddingValues(10.dp),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = "Danh hiệu: $rankTitle",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              fontSize = 12.sp,
+              color = colors.gold,
+            )
+            Text(
+              text = "XP: $questXp (${questXp % 100}/100 lên cấp) • Quest xong: $questsDone",
+              fontFamily = FontFamily.Monospace,
+              fontSize = 10.sp,
+              color = colors.ink,
+            )
+            Text(
+              text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm",
+              fontFamily = FontFamily.Monospace,
+              fontSize = 10.sp,
+              color = colors.muted,
+            )
+          }
+        }
+
+        if (badges.isNotEmpty()) {
+          Text(
+            text = "Huy hiệu đã mở khóa:",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            color = colors.ink,
+          )
+          badges.forEach { b ->
+            Text(
+              text = b,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 11.sp,
+              color = colors.teal,
+            )
+          }
+        }
+
+        Text(
+          text = "Nhật ký đã đến (${visited.size}):",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.sp,
+          color = colors.ink,
+        )
+        if (visited.isEmpty()) {
+          Text(
+            text = "Chưa có địa điểm nào được xác nhận \"Đã đến\".",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.muted,
+          )
+        } else {
+          visited.take(15).forEach { place ->
+            PixelPanel(
+              modifier = Modifier.fillMaxWidth(),
+              backgroundColor = colors.surface,
+              shadowOffset = 1.dp,
+              contentPadding = PaddingValues(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = place.name,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = colors.ink,
+                  )
+                  place.notes?.let { n ->
+                    Text(
+                      text = n,
+                      fontFamily = FontFamily.Monospace,
+                      fontSize = 10.sp,
+                      color = colors.muted,
+                      maxLines = 2,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+                PixelChip(
+                  label = "Đi lại",
+                  selected = false,
+                  onClick = { onOpenMaps(place) },
+                )
+              }
+            }
+          }
+        }
+      }
+    },
+    confirmButton = {
+      TextButton(onClick = onDismiss) { Text("Đóng") }
+    },
+  )
 }
 
 private fun sharePlaceText(context: Context, place: Place) {

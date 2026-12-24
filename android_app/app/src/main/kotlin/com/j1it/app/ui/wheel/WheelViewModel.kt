@@ -41,10 +41,17 @@ data class PendingSheetAppend(
   val reviewUrl: String,
 )
 
+data class ComboStop(
+  val stepLabel: String,
+  val candidate: WheelCandidate,
+)
+
 data class WheelUiState(
   val candidates: List<WheelCandidate> = emptyList(),
   val allPlaces: List<Place> = emptyList(),
   val selectedCategory: PlaceCategory? = null,
+  val selectedTag: String? = null,
+  val availableTags: List<String> = emptyList(),
   val maxRadiusKm: Double = 0.0,
   val onlyUnvisited: Boolean = false,
   val soundEnabled: Boolean = true,
@@ -55,6 +62,11 @@ data class WheelUiState(
   val lastNavigatedPlace: Place? = null,
   val isSpinning: Boolean = false,
   val spinTriggerId: Int = 0,
+  val comboTour: List<ComboStop> = emptyList(),
+  val activeQuest: String? = null,
+  val questXp: Int = 0,
+  val questsDone: Int = 0,
+  val comboCount: Int = 0,
   val userLat: Double = 0.0,
   val userLng: Double = 0.0,
   val hasRealGps: Boolean = false,
@@ -96,6 +108,9 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
         sheetUrl = savedSheet,
         sheetProfiles = profiles,
         isDarkMode = darkMode,
+        questXp = AuthPrefs.getQuestXp(application),
+        questsDone = AuthPrefs.getQuestsDone(application),
+        comboCount = AuthPrefs.getComboCount(application),
       )
     }
 
@@ -259,6 +274,25 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     refreshData()
   }
 
+  fun setTagFilter(tag: String?) {
+    _uiState.update {
+      it.copy(selectedTag = tag, pickedCandidate = null, pickedIndex = null)
+    }
+    refreshData()
+  }
+
+  fun toggleBanPlace(id: String) {
+    _uiState.update { state ->
+      val next = if (id in state.excludedIds) {
+        state.excludedIds - id
+      } else {
+        state.excludedIds + id
+      }
+      state.copy(excludedIds = next, pickedCandidate = null, pickedIndex = null)
+    }
+    refreshData()
+  }
+
   fun setRadiusKm(radiusKm: Double) {
     _uiState.update {
       it.copy(maxRadiusKm = radiusKm, pickedCandidate = null, pickedIndex = null)
@@ -283,6 +317,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     category: PlaceCategory,
     reviewUrl: String?,
     dishNote: String?,
+    activityTags: List<String> = emptyList(),
     syncToGoogleSheet: Boolean,
   ) {
     val state = _uiState.value
@@ -293,6 +328,13 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
           ?: LocationHelper.geocodeAddress(ctx, "$name, $address")
         val lat = geocoded?.first ?: state.userLat
         val lng = geocoded?.second ?: state.userLng
+        val noteParts = buildList {
+          dishNote?.trim()?.takeIf { it.isNotEmpty() }?.let { add("Món: $it") }
+          if (activityTags.isNotEmpty()) {
+            add("Tag: ${activityTags.joinToString(", ")}")
+          }
+        }
+        val combinedNotes = noteParts.takeIf { it.isNotEmpty() }?.joinToString(" • ")
         withContext(Dispatchers.IO) {
           engine.addPlace(
             NewPlace(
@@ -304,7 +346,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
               imagePath = null,
               tiktokUrl = reviewUrl?.trim()?.takeIf { it.isNotEmpty() },
               facebookUrl = null,
-              notes = dishNote?.trim()?.takeIf { it.isNotEmpty() }?.let { "Món: $it" },
+              notes = combinedNotes,
             )
           )
         }
@@ -394,16 +436,20 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
   }
 
   fun rateVisitedPlace(id: String, name: String, rating: Int, comment: String) {
+    val ctx = getApplication<Application>()
     viewModelScope.launch {
       runCatching {
         withContext(Dispatchers.IO) {
           engine.rateVisitedPlace(id, rating.coerceIn(1, 5).toUByte(), comment)
         }
       }.onSuccess {
+        val nextXp = AuthPrefs.addQuestXp(ctx, 15)
         _uiState.update {
           it.copy(
             lastNavigatedPlace = null,
-            statusMessage = "Đã đánh giá \"$name\" ($rating/5★) ✓",
+            questXp = nextXp,
+            questsDone = AuthPrefs.getQuestsDone(ctx),
+            statusMessage = "Đã đánh giá \"$name\" ($rating/5★) +15 XP ✓",
           )
         }
         refreshData()
@@ -435,12 +481,125 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
               isSpinning = true,
               pickedCandidate = picked,
               pickedIndex = index,
+              activeQuest = MINI_QUESTS.random(),
               spinTriggerId = it.spinTriggerId + 1,
             )
           }
         }
       }
     }
+  }
+
+  fun completeActiveQuest() {
+    val quest = _uiState.value.activeQuest ?: return
+    val ctx = getApplication<Application>()
+    val nextXp = AuthPrefs.addQuestXp(ctx, 20)
+    _uiState.update {
+      it.copy(
+        activeQuest = null,
+        questXp = nextXp,
+        questsDone = AuthPrefs.getQuestsDone(ctx),
+        statusMessage = "Hoàn thành nhiệm vụ \"$quest\" (+20 XP) ★",
+      )
+    }
+  }
+
+  fun spinComboTour() {
+    val state = _uiState.value
+    val ctx = getApplication<Application>()
+    viewModelScope.launch {
+      val stops = withContext(Dispatchers.IO) {
+        val allCandidates = engine.getWheelCandidates(
+          userLat = state.userLat,
+          userLng = state.userLng,
+          maxRadiusKm = if (state.hasRealGps) state.maxRadiusKm else 0.0,
+          category = null,
+          excludedIds = state.excludedIds,
+        )
+        if (allCandidates.isEmpty()) return@withContext emptyList<ComboStop>()
+
+        val foodPool = allCandidates.filter { it.place.category == PlaceCategory.FOOD }
+        val drinkPool = allCandidates.filter {
+          it.place.category == PlaceCategory.HANGOUT && !isPlayActivity(it.place)
+        }
+        val playPool = allCandidates.filter {
+          it.place.category == PlaceCategory.HANGOUT && isPlayActivity(it.place)
+        }
+
+        val step1 = (foodPool.ifEmpty { allCandidates }).random()
+        val step2 = pickNearbyOrRandom(
+          pool = drinkPool.ifEmpty { allCandidates.filter { it.place.id != step1.place.id } },
+          anchor = step1.place,
+          usedIds = setOf(step1.place.id),
+        )
+        val used2 = setOfNotNull(step1.place.id, step2?.place?.id)
+        val step3 = pickNearbyOrRandom(
+          pool = playPool.ifEmpty {
+            allCandidates.filter { it.place.id !in used2 && it.place.category == PlaceCategory.HANGOUT }
+          }.ifEmpty { allCandidates.filter { it.place.id !in used2 } },
+          anchor = (step2 ?: step1).place,
+          usedIds = used2,
+        )
+
+        buildList {
+          add(ComboStop("1. Ăn gì", step1))
+          if (step2 != null) add(ComboStop("2. Uống gì", step2))
+          if (step3 != null) add(ComboStop("3. Chơi gì", step3))
+        }
+      }
+
+      if (stops.isNotEmpty()) {
+        val combos = AuthPrefs.incrementComboCount(ctx)
+        _uiState.update {
+          it.copy(
+            comboTour = stops,
+            comboCount = combos,
+          )
+        }
+      } else {
+        _uiState.update {
+          it.copy(statusMessage = "Không đủ địa điểm để tạo Combo (hãy nới lỏng bộ lọc).")
+        }
+      }
+    }
+  }
+
+  fun rerollComboStep(stepIndex: Int) {
+    val state = _uiState.value
+    val currentTour = state.comboTour
+    if (stepIndex !in currentTour.indices) return
+    viewModelScope.launch {
+      val replacement = withContext(Dispatchers.IO) {
+        val allCandidates = engine.getWheelCandidates(
+          userLat = state.userLat,
+          userLng = state.userLng,
+          maxRadiusKm = if (state.hasRealGps) state.maxRadiusKm else 0.0,
+          category = null,
+          excludedIds = state.excludedIds,
+        )
+        val otherIds = currentTour
+          .filterIndexed { idx, _ -> idx != stepIndex }
+          .map { it.candidate.place.id }
+          .toSet()
+        val targetCat = currentTour[stepIndex].candidate.place.category
+        val pool = allCandidates
+          .filter { it.place.id !in otherIds && it.place.category == targetCat }
+          .ifEmpty { allCandidates.filter { it.place.id !in otherIds } }
+        pool.randomOrNull()
+      } ?: return@launch
+
+      _uiState.update { s ->
+        val updated = s.comboTour.toMutableList()
+        if (stepIndex in updated.indices) {
+          updated[stepIndex] = updated[stepIndex].copy(candidate = replacement)
+        }
+        s.copy(comboTour = updated)
+      }
+    }
+  }
+
+  fun clearComboTour() {
+    _uiState.update { it.copy(comboTour = emptyList()) }
   }
 
   fun onSpinAnimationFinished() {
@@ -470,6 +629,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     _uiState.update {
       it.copy(
         selectedCategory = null,
+        selectedTag = null,
         maxRadiusKm = 0.0,
         onlyUnvisited = false,
         excludedIds = emptyList(),
@@ -639,7 +799,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
             category = state.selectedCategory,
             excludedIds = state.excludedIds,
           )
-          val filtered = if (state.onlyUnvisited) {
+          val byVisited = if (state.onlyUnvisited) {
             rawCandidates.filter { candidate ->
               val notes = candidate.place.notes.orEmpty()
               !notes.contains("Đã đến", ignoreCase = true)
@@ -647,14 +807,115 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
           } else {
             rawCandidates
           }
-          filtered to all
+          val tagFilter = state.selectedTag
+          val filtered = if (tagFilter.isNullOrBlank()) {
+            byVisited
+          } else {
+            byVisited.filter { candidate ->
+              matchesActivityTag(candidate.place, tagFilter)
+            }
+          }
+          val tags = collectAvailableTags(all)
+          Triple(filtered, all, tags)
         }
-      }.onSuccess { (candidates, all) ->
-        _uiState.update { it.copy(candidates = candidates, allPlaces = all) }
+      }.onSuccess { (candidates, all, tags) ->
+        _uiState.update {
+          it.copy(candidates = candidates, allPlaces = all, availableTags = tags)
+        }
       }.onFailure { err ->
         _uiState.update { it.copy(errorMessage = formatError(err)) }
       }
     }
+  }
+
+  private fun pickNearbyOrRandom(
+    pool: List<WheelCandidate>,
+    anchor: Place,
+    usedIds: Set<String>,
+  ): WheelCandidate? {
+    val cleanPool = pool.filter { it.place.id !in usedIds }
+    if (cleanPool.isEmpty()) return null
+    val hasAnchorCoords = kotlin.math.abs(anchor.latitude) > 0.001 && kotlin.math.abs(anchor.longitude) > 0.001
+    if (!hasAnchorCoords) return cleanPool.random()
+    val nearby = cleanPool.filter { cand ->
+      val p = cand.place
+      kotlin.math.abs(p.latitude) > 0.001 &&
+        haversineKm(anchor.latitude, anchor.longitude, p.latitude, p.longitude) <= 3.0
+    }
+    return (nearby.ifEmpty { cleanPool }).random()
+  }
+
+  private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val r = 6371.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+      kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
+      kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
+    return 2.0 * r * kotlin.math.asin(kotlin.math.sqrt(a))
+  }
+
+  private fun isPlayActivity(place: Place): Boolean {
+    val text = "${place.name} ${place.notes.orEmpty()}".lowercase()
+    return PLAY_KEYWORDS.any { text.contains(it) }
+  }
+
+  private fun collectAvailableTags(places: List<Place>): List<String> {
+    val tagSet = linkedSetOf<String>()
+    places.forEach { place ->
+      extractPlaceTags(place).forEach { tagSet.add(it) }
+    }
+    return tagSet.toList()
+  }
+
+  private fun matchesActivityTag(place: Place, tag: String): Boolean {
+    val tags = extractPlaceTags(place)
+    if (tags.any { it.equals(tag, ignoreCase = true) }) return true
+    val text = "${place.name} ${place.notes.orEmpty()}".lowercase()
+    return text.contains(tag.lowercase())
+  }
+
+  private fun extractPlaceTags(place: Place): List<String> {
+    val notes = place.notes.orEmpty()
+    val explicit = notes.split("•")
+      .map { it.trim() }
+      .firstOrNull { it.startsWith("Tag:", ignoreCase = true) }
+      ?.substringAfter(":")
+      ?.split(",", ";", "/")
+      ?.map { it.trim() }
+      ?.filter { it.isNotEmpty() }
+      .orEmpty()
+    if (explicit.isNotEmpty()) return explicit
+
+    val inferred = mutableListOf<String>()
+    val lower = "${place.name} $notes".lowercase()
+    if (PLAY_KEYWORDS.any { lower.contains(it) }) inferred.add("Đi chơi")
+    if (listOf("trong nhà", "máy lạnh", "cinema", "bida", "bowling", "karaoke", "bảo tàng").any { lower.contains(it) }) {
+      inferred.add("Trong nhà")
+    }
+    if (listOf("ngoài trời", "công viên", "bờ sông", "sân thượng", "vỉa hè").any { lower.contains(it) }) {
+      inferred.add("Ngoài trời")
+    }
+    if (listOf("đêm", "khuya", "bar", "pub").any { lower.contains(it) }) {
+      inferred.add("Tối/Đêm")
+    }
+    return inferred
+  }
+
+  companion object {
+    private val PLAY_KEYWORDS = listOf(
+      "bida", "bowling", "karaoke", "xem phim", "rạp phim", "cinema",
+      "công viên", "bảo tàng", "boardgame", "board game", "gaming",
+      "du lịch", "chill", "hồ bơi", "thể thao", "đi chơi", "vui chơi",
+    )
+
+    private val MINI_QUESTS = listOf(
+      "📸 Chụp 1 tấm ảnh check-in tại đây",
+      "🎲 Gọi 1 món/trò mới chưa từng thử",
+      "📵 Cất điện thoại 20 phút để tận hưởng",
+      "🗣️ Hỏi nhân viên món best-seller hôm nay",
+      "⭐ Lưu lại đánh giá sau khi trải nghiệm",
+    )
   }
 
   private fun formatError(err: Throwable): String {
