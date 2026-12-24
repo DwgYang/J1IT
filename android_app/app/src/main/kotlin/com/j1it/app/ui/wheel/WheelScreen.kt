@@ -110,6 +110,14 @@ private enum class ReactionType {
   DISAPPOINTED,
 }
 
+private enum class BottomNavTab {
+  COMBO,
+  PLACES,
+  WHEEL,
+  PASSPORT,
+  SHEET_CLOUD,
+}
+
 private val WheelSliceColors = listOf(
   PixelPalette.Coral,
   PixelPalette.Orange,
@@ -153,12 +161,8 @@ private fun WheelScreenContent(
   val context = LocalContext.current
   val haptic = LocalHapticFeedback.current
 
-  var showSheetDialog by remember { mutableStateOf(false) }
+  var activeTab by remember { mutableStateOf(BottomNavTab.WHEEL) }
   var showAddPlaceDialog by remember { mutableStateOf(false) }
-  var showPlacesSheet by remember { mutableStateOf(false) }
-  var showAccountDialog by remember { mutableStateOf(false) }
-  var showComboDialog by remember { mutableStateOf(false) }
-  var showPassportDialog by remember { mutableStateOf(false) }
   var showMenu by remember { mutableStateOf(false) }
   var ratingTargetPlace by remember { mutableStateOf<Place?>(null) }
   var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
@@ -346,52 +350,6 @@ private fun WheelScreenContent(
               DropdownMenuItem(
                 text = {
                   Text(
-                    text = "Quản lý bộ Sheet (${uiState.sheetProfiles.size})",
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.ink,
-                  )
-                },
-                onClick = {
-                  showMenu = false
-                  showSheetDialog = true
-                },
-              )
-              DropdownMenuItem(
-                text = {
-                  Text(
-                    text = "Combo lịch trình 3 món",
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.ink,
-                  )
-                },
-                onClick = {
-                  showMenu = false
-                  showComboDialog = true
-                  if (uiState.comboTour.isEmpty()) {
-                    viewModel.spinComboTour()
-                  }
-                },
-              )
-              DropdownMenuItem(
-                text = {
-                  val lv = 1 + uiState.questXp / 100
-                  Text(
-                    text = "Hộ chiếu Pixel (Lv.$lv)",
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.gold,
-                  )
-                },
-                onClick = {
-                  showMenu = false
-                  showPassportDialog = true
-                },
-              )
-              DropdownMenuItem(
-                text = {
-                  Text(
                     text = "Làm mới vòng quay",
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
@@ -456,21 +414,6 @@ private fun WheelScreenContent(
                   viewModel.toggleDarkMode()
                 },
               )
-              DropdownMenuItem(
-                text = {
-                  val accountLabel = uiState.currentUser?.displayName?.let { "Google: $it" } ?: "Đăng nhập Google"
-                  Text(
-                    text = accountLabel,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.teal,
-                  )
-                },
-                onClick = {
-                  showMenu = false
-                  showAccountDialog = true
-                },
-              )
             }
           }
         },
@@ -495,39 +438,29 @@ private fun WheelScreenContent(
           }
         },
         actions = {
-          TextButton(onClick = { showPlacesSheet = true }) {
-            Text(
-              text = "QUÁN (${uiState.allPlaces.size})",
-              fontFamily = FontFamily.Monospace,
-              fontWeight = FontWeight.ExtraBold,
-              color = colors.ink,
-              fontSize = 11.sp,
+          Box(modifier = Modifier.padding(end = 8.dp)) {
+            PixelChip(
+              label = "+ THÊM",
+              selected = true,
+              selectedColor = colors.gold,
+              onClick = { showAddPlaceDialog = true },
             )
           }
         },
       )
     },
-    floatingActionButton = {
-      Box(
-        modifier = Modifier
-          .size(56.dp)
-          .drawBehind {
-            val offset = 3.dp.toPx()
-            drawRect(color = colors.border, topLeft = Offset(offset, offset), size = size)
+    bottomBar = {
+      PixelBottomNavBar(
+        activeTab = activeTab,
+        placeCount = uiState.allPlaces.size,
+        level = 1 + uiState.questXp / 100,
+        onSelectTab = { tab ->
+          activeTab = tab
+          if (tab == BottomNavTab.COMBO && uiState.comboTour.isEmpty()) {
+            viewModel.spinComboTour()
           }
-          .background(colors.gold, PixelShape)
-          .border(2.dp, colors.border, PixelShape)
-          .clickable { showAddPlaceDialog = true },
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = "+",
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.ExtraBold,
-          fontSize = 26.sp,
-          color = Color(0xFF232230),
-        )
-      }
+        },
+      )
     },
   ) { innerPadding ->
     Box(
@@ -548,141 +481,209 @@ private fun WheelScreenContent(
           }
         },
     ) {
-      Column(
-        modifier = Modifier
-          .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        AnimatedVisibility(
-          visible = uiState.lastNavigatedPlace != null,
-          enter = fadeIn() + expandVertically(),
-          exit = fadeOut() + shrinkVertically(),
-        ) {
-          uiState.lastNavigatedPlace?.let { navPlace ->
-            PixelPanel(
-              modifier = Modifier.fillMaxWidth(),
-              backgroundColor = colors.cardBg,
-              shadowOffset = 2.dp,
-              contentPadding = PaddingValues(10.dp),
+      when (activeTab) {
+        BottomNavTab.WHEEL -> {
+          Column(
+            modifier = Modifier
+              .fillMaxSize()
+              .verticalScroll(rememberScrollState())
+              .padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            AnimatedVisibility(
+              visible = uiState.lastNavigatedPlace != null,
+              enter = fadeIn() + expandVertically(),
+              exit = fadeOut() + shrinkVertically(),
             ) {
-              Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                  text = "Bạn vừa mở chỉ đường tới \"${navPlace.name}\". Bạn đã đến ăn chưa?",
-                  fontFamily = FontFamily.Monospace,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = 11.sp,
-                  color = colors.ink,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                  PixelChip(
-                    label = "Đã đến & Đánh giá ★",
-                    selected = true,
-                    selectedColor = colors.teal.copy(alpha = 0.35f),
-                    onClick = { ratingTargetPlace = navPlace },
+              uiState.lastNavigatedPlace?.let { navPlace ->
+                PixelPanel(
+                  modifier = Modifier.fillMaxWidth(),
+                  backgroundColor = colors.cardBg,
+                  shadowOffset = 2.dp,
+                  contentPadding = PaddingValues(10.dp),
+                ) {
+                  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                      text = "Bạn vừa mở chỉ đường tới \"${navPlace.name}\". Bạn đã đến ăn chưa?",
+                      fontFamily = FontFamily.Monospace,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 11.sp,
+                      color = colors.ink,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      PixelChip(
+                        label = "Đã đến & Đánh giá ★",
+                        selected = true,
+                        selectedColor = colors.teal.copy(alpha = 0.35f),
+                        onClick = { ratingTargetPlace = navPlace },
+                      )
+                      PixelChip(
+                        label = "Chưa / Đổi ý",
+                        selected = false,
+                        onClick = viewModel::dismissLastNavigated,
+                      )
+                    }
+                  }
+                }
+              }
+            }
+
+            WheelFilterPanel(
+              selectedCategory = uiState.selectedCategory,
+              selectedTag = uiState.selectedTag,
+              availableTags = uiState.availableTags,
+              maxRadiusKm = uiState.maxRadiusKm,
+              onlyUnvisited = uiState.onlyUnvisited,
+              excludedCount = uiState.excludedIds.size,
+              hasRealGps = uiState.hasRealGps,
+              isLocating = uiState.isLocating,
+              onSelectCategory = viewModel::setCategory,
+              onSelectTag = viewModel::setTagFilter,
+              onSelectRadius = viewModel::setRadiusKm,
+              onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
+              onResetExclusions = viewModel::resetExclusions,
+              onRefreshGps = {
+                if (LocationHelper.hasLocationPermission(context)) {
+                  viewModel.refreshGpsLocation()
+                } else {
+                  locationPermissionLauncher.launch(
+                    arrayOf(
+                      Manifest.permission.ACCESS_FINE_LOCATION,
+                      Manifest.permission.ACCESS_COARSE_LOCATION,
+                    )
                   )
-                  PixelChip(
-                    label = "Chưa / Đổi ý",
-                    selected = false,
-                    onClick = viewModel::dismissLastNavigated,
+                }
+              },
+            )
+
+            AnimatedVisibility(
+              visible = uiState.statusMessage != null,
+              enter = fadeIn() + expandVertically(),
+              exit = fadeOut() + shrinkVertically(),
+            ) {
+              uiState.statusMessage?.let { msg ->
+                PixelPanel(
+                  modifier = Modifier.fillMaxWidth(),
+                  backgroundColor = colors.cardBg,
+                  shadowOffset = 2.dp,
+                  contentPadding = PaddingValues(8.dp),
+                ) {
+                  Text(
+                    text = msg,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    color = colors.ink,
                   )
+                }
+              }
+            }
+
+            LuckyWheelWithCenterButton(
+              candidates = uiState.candidates,
+              rotationDegrees = rotation.value,
+              isSpinning = uiState.isSpinning,
+              onSpinClick = {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                SoundFeedback.playSpinStart(uiState.soundEnabled)
+                viewModel.spin()
+              },
+            )
+
+            if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
+              PixelPanel(backgroundColor = colors.cardBg) {
+                Column(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Text(
+                    text = if (uiState.allPlaces.isEmpty()) {
+                      "Chưa có quán nào. Hãy mở tab Sheet bên dưới để nạp."
+                    } else {
+                      "Không có quán nào khớp bộ lọc hoặc bạn đã bỏ qua hết."
+                    },
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    color = colors.ink,
+                  )
+                  if (uiState.excludedIds.isNotEmpty()) {
+                    PixelButton(
+                      text = "QUAY LẠI TỪ ĐẦU",
+                      onClick = viewModel::resetExclusions,
+                    )
+                  }
                 }
               }
             }
           }
         }
 
-        WheelFilterPanel(
-          selectedCategory = uiState.selectedCategory,
-          selectedTag = uiState.selectedTag,
-          availableTags = uiState.availableTags,
-          maxRadiusKm = uiState.maxRadiusKm,
-          onlyUnvisited = uiState.onlyUnvisited,
-          excludedCount = uiState.excludedIds.size,
-          hasRealGps = uiState.hasRealGps,
-          isLocating = uiState.isLocating,
-          onSelectCategory = viewModel::setCategory,
-          onSelectTag = viewModel::setTagFilter,
-          onSelectRadius = viewModel::setRadiusKm,
-          onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
-          onResetExclusions = viewModel::resetExclusions,
-          onRefreshGps = {
-            if (LocationHelper.hasLocationPermission(context)) {
-              viewModel.refreshGpsLocation()
-            } else {
-              locationPermissionLauncher.launch(
-                arrayOf(
-                  Manifest.permission.ACCESS_FINE_LOCATION,
-                  Manifest.permission.ACCESS_COARSE_LOCATION,
-                )
-              )
-            }
-          },
-        )
-
-        AnimatedVisibility(
-          visible = uiState.statusMessage != null,
-          enter = fadeIn() + expandVertically(),
-          exit = fadeOut() + shrinkVertically(),
-        ) {
-          uiState.statusMessage?.let { msg ->
-            PixelPanel(
-              modifier = Modifier.fillMaxWidth(),
-              backgroundColor = colors.cardBg,
-              shadowOffset = 2.dp,
-              contentPadding = PaddingValues(8.dp),
-            ) {
-              Text(
-                text = msg,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                color = colors.ink,
-              )
-            }
-          }
+        BottomNavTab.COMBO -> {
+          ComboTabView(
+            stops = uiState.comboTour,
+            onSpinCombo = viewModel::spinComboTour,
+            onRerollStep = viewModel::rerollComboStep,
+            onOpenMaps = { place ->
+              val err = openGoogleMapsDirections(context, place)
+              if (err != null) localAlert = err
+            },
+            onShareCombo = { shareComboTour(context, uiState.comboTour) },
+          )
         }
 
-        LuckyWheelWithCenterButton(
-          candidates = uiState.candidates,
-          rotationDegrees = rotation.value,
-          isSpinning = uiState.isSpinning,
-          onSpinClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            SoundFeedback.playSpinStart(uiState.soundEnabled)
-            viewModel.spin()
-          },
-        )
-
-        if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
-          PixelPanel(backgroundColor = colors.cardBg) {
-            Column(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalAlignment = Alignment.CenterHorizontally,
-              verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Text(
-                text = if (uiState.allPlaces.isEmpty()) {
-                  "Chưa có quán nào. Hãy bấm ☰ → Quản lý bộ Sheet để nạp."
-                } else {
-                  "Không có quán nào khớp bộ lọc hoặc bạn đã bỏ qua hết."
-                },
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp,
-                color = colors.ink,
-              )
-              if (uiState.excludedIds.isNotEmpty()) {
-                PixelButton(
-                  text = "QUAY LẠI TỪ ĐẦU",
-                  onClick = viewModel::resetExclusions,
-                )
+        BottomNavTab.PLACES -> {
+          PlacesTabView(
+            allPlaces = uiState.allPlaces,
+            excludedIds = uiState.excludedIds,
+            searchQuery = listSearchQuery,
+            onSearchChange = { listSearchQuery = it },
+            categoryFilter = listCategoryFilter,
+            onCategoryFilterChange = { listCategoryFilter = it },
+            onToggleBan = viewModel::toggleBanPlace,
+            onToggleVisited = { place, isVisited ->
+              if (isVisited) {
+                viewModel.setPlaceVisited(place.id, false)
+              } else {
+                ratingTargetPlace = place
               }
-            }
-          }
+            },
+            onDelete = viewModel::deletePlace,
+            onAddPlace = { showAddPlaceDialog = true },
+          )
         }
 
-        Spacer(modifier = Modifier.height(72.dp))
+        BottomNavTab.PASSPORT -> {
+          PassportTabView(
+            allPlaces = uiState.allPlaces,
+            questXp = uiState.questXp,
+            questsDone = uiState.questsDone,
+            comboCount = uiState.comboCount,
+            onOpenMaps = { place ->
+              val err = openGoogleMapsDirections(context, place)
+              if (err != null) localAlert = err
+            },
+          )
+        }
+
+        BottomNavTab.SHEET_CLOUD -> {
+          SheetCloudTabView(
+            currentUrl = uiState.sheetUrl,
+            profiles = uiState.sheetProfiles,
+            isImportingSheet = uiState.isImportingSheet,
+            user = uiState.currentUser,
+            placeCount = uiState.allPlaces.size,
+            isCloudBusy = uiState.isCloudBusy,
+            authMessage = uiState.authMessage,
+            onSelectProfile = { profile -> viewModel.importSheet(profile.url) },
+            onDeleteProfile = viewModel::deleteSheetProfile,
+            onAddAndImport = viewModel::addAndSelectSheetProfile,
+            onGoogleSignIn = { viewModel.signInGoogle(context) },
+            onUploadCloud = viewModel::uploadToGoogleCloud,
+            onRestoreCloud = viewModel::restoreFromGoogleCloud,
+            onSignOut = viewModel::signOut,
+          )
+        }
       }
     }
   }
@@ -721,89 +722,6 @@ private fun WheelScreenContent(
     ReactionOverlay(type = reaction)
   }
 
-  if (showPlacesSheet) {
-    ModalBottomSheet(
-      onDismissRequest = { showPlacesSheet = false },
-      containerColor = colors.background,
-    ) {
-      val query = listSearchQuery.trim().lowercase()
-      val shownPlaces = uiState.allPlaces
-        .filter { listCategoryFilter == null || it.category == listCategoryFilter }
-        .filter {
-          query.isEmpty() ||
-            it.name.lowercase().contains(query) ||
-            it.address.lowercase().contains(query) ||
-            it.notes.orEmpty().lowercase().contains(query)
-        }
-      Column(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 8.dp),
-      ) {
-        Text(
-          text = "DANH SÁCH QUÁN (${shownPlaces.size}/${uiState.allPlaces.size})",
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.ExtraBold,
-          fontSize = 16.sp,
-          color = colors.ink,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-          value = listSearchQuery,
-          onValueChange = { listSearchQuery = it },
-          label = { Text("Tìm tên quán, món ăn, địa chỉ...") },
-          singleLine = true,
-          modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          PixelChip(
-            label = "Tất cả",
-            selected = listCategoryFilter == null,
-            onClick = { listCategoryFilter = null },
-          )
-          PixelChip(
-            label = "Quán ăn",
-            selected = listCategoryFilter == PlaceCategory.FOOD,
-            onClick = { listCategoryFilter = PlaceCategory.FOOD },
-          )
-          PixelChip(
-            label = "Quán nước",
-            selected = listCategoryFilter == PlaceCategory.HANGOUT,
-            onClick = { listCategoryFilter = PlaceCategory.HANGOUT },
-          )
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        LazyColumn(
-          modifier = Modifier
-            .fillMaxWidth()
-            .height(360.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          items(shownPlaces, key = { it.id }) { place ->
-            val isVisited = place.notes.orEmpty().contains("Đã đến", ignoreCase = true)
-            val isBanned = place.id in uiState.excludedIds
-            SavedPlaceRow(
-              place = place,
-              isVisited = isVisited,
-              isBanned = isBanned,
-              onToggleBan = { viewModel.toggleBanPlace(place.id) },
-              onToggleVisited = {
-                if (isVisited) {
-                  viewModel.setPlaceVisited(place.id, false)
-                } else {
-                  ratingTargetPlace = place
-                }
-              },
-              onDelete = { viewModel.deletePlace(place.id) },
-            )
-          }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-      }
-    }
-  }
-
   ratingTargetPlace?.let { target ->
     RatePlaceDialog(
       place = target,
@@ -823,64 +741,6 @@ private fun WheelScreenContent(
         viewModel.addPlaceManual(name, addr, cat, review, dish, tags, syncToSheet)
         showAddPlaceDialog = false
       },
-    )
-  }
-
-  if (showComboDialog) {
-    ComboTourDialog(
-      stops = uiState.comboTour,
-      onSpinCombo = viewModel::spinComboTour,
-      onRerollStep = viewModel::rerollComboStep,
-      onOpenMaps = { place ->
-        val err = openGoogleMapsDirections(context, place)
-        if (err != null) localAlert = err
-      },
-      onDismiss = { showComboDialog = false },
-    )
-  }
-
-  if (showPassportDialog) {
-    PassportDialog(
-      allPlaces = uiState.allPlaces,
-      questXp = uiState.questXp,
-      questsDone = uiState.questsDone,
-      comboCount = uiState.comboCount,
-      onOpenMaps = { place ->
-        val err = openGoogleMapsDirections(context, place)
-        if (err != null) localAlert = err
-      },
-      onDismiss = { showPassportDialog = false },
-    )
-  }
-
-  if (showSheetDialog) {
-    ImportSheetDialog(
-      currentUrl = uiState.sheetUrl,
-      profiles = uiState.sheetProfiles,
-      onSelectProfile = { profile ->
-        viewModel.importSheet(profile.url)
-        showSheetDialog = false
-      },
-      onDeleteProfile = viewModel::deleteSheetProfile,
-      onDismiss = { showSheetDialog = false },
-      onAddAndImport = { profileName, newUrl ->
-        viewModel.addAndSelectSheetProfile(profileName, newUrl)
-        showSheetDialog = false
-      },
-    )
-  }
-
-  if (showAccountDialog) {
-    GoogleAccountDialog(
-      user = uiState.currentUser,
-      placeCount = uiState.allPlaces.size,
-      isCloudBusy = uiState.isCloudBusy,
-      authMessage = uiState.authMessage,
-      onGoogleSignIn = { viewModel.signInGoogle(context) },
-      onUploadCloud = viewModel::uploadToGoogleCloud,
-      onRestoreCloud = viewModel::restoreFromGoogleCloud,
-      onSignOut = viewModel::signOut,
-      onDismiss = { showAccountDialog = false },
     )
   }
 
@@ -2232,5 +2092,624 @@ private fun sharePlaceText(context: Context, place: Place) {
   }
   runCatching {
     context.startActivity(Intent.createChooser(intent, "Chia sẻ địa điểm"))
+  }
+}
+
+@Composable
+private fun PixelBottomNavBar(
+  activeTab: BottomNavTab,
+  placeCount: Int,
+  level: Int,
+  onSelectTab: (BottomNavTab) -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  val items = listOf(
+    Triple(BottomNavTab.COMBO, "🗺️", "Combo"),
+    Triple(BottomNavTab.PLACES, "📋", "Quán($placeCount)"),
+    Triple(BottomNavTab.WHEEL, "🎡", "Bánh xe"),
+    Triple(BottomNavTab.PASSPORT, "🏅", "Lv.$level"),
+    Triple(BottomNavTab.SHEET_CLOUD, "☁️", "Sheet"),
+  )
+
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .background(colors.cardBg)
+      .border(2.dp, colors.border)
+      .padding(horizontal = 6.dp, vertical = 6.dp),
+    horizontalArrangement = Arrangement.spacedBy(5.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    items.forEach { (tab, icon, label) ->
+      val isCenter = tab == BottomNavTab.WHEEL
+      val selected = activeTab == tab
+      val bg = when {
+        isCenter && selected -> colors.gold
+        isCenter -> colors.gold.copy(alpha = 0.65f)
+        selected -> colors.teal.copy(alpha = 0.35f)
+        else -> colors.surface
+      }
+      val fg = if (isCenter) Color(0xFF232230) else colors.ink
+
+      Box(
+        modifier = Modifier
+          .weight(if (isCenter) 1.25f else 1f)
+          .height(if (isCenter) 52.dp else 46.dp)
+          .drawBehind {
+            val offset = if (selected) 2.dp.toPx() else 1.5.dp.toPx()
+            drawRect(color = colors.border, topLeft = Offset(offset, offset), size = size)
+          }
+          .background(bg, PixelShape)
+          .border(if (selected) 2.dp else 1.5.dp, colors.border, PixelShape)
+          .clickable { onSelectTab(tab) }
+          .padding(horizontal = 2.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          Text(
+            text = icon,
+            fontSize = if (isCenter) 17.sp else 14.sp,
+          )
+          Text(
+            text = label,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = if (selected || isCenter) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontSize = if (isCenter) 10.sp else 9.sp,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun ComboTabView(
+  stops: List<ComboStop>,
+  onSpinCombo: () -> Unit,
+  onRerollStep: (Int) -> Unit,
+  onOpenMaps: (Place) -> Unit,
+  onShareCombo: () -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.purple,
+      shadowOffset = 3.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = "COMBO LỊCH TRÌNH 3 MÓN",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 14.sp,
+          color = Color.White,
+        )
+        Text(
+          text = "Chuỗi Ăn → Uống → Đi chơi gần nhau (<3 km)",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = Color.White.copy(alpha = 0.9f),
+        )
+      }
+    }
+
+    if (stops.isEmpty()) {
+      PixelPanel(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.cardBg) {
+        Text(
+          text = "Bấm QUAY LẠI COMBO để tạo lịch trình ngẫu nhiên!",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 12.sp,
+          color = colors.ink,
+        )
+      }
+    } else {
+      stops.forEachIndexed { idx, stop ->
+        PixelPanel(
+          modifier = Modifier.fillMaxWidth(),
+          backgroundColor = colors.surface,
+          shadowOffset = 2.dp,
+          contentPadding = PaddingValues(10.dp),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(
+              text = stop.stepLabel,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 11.sp,
+              color = colors.teal,
+            )
+            Text(
+              text = stop.candidate.place.name,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              fontSize = 14.sp,
+              color = colors.ink,
+            )
+            Text(
+              text = stop.candidate.place.address,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 11.sp,
+              color = colors.muted,
+              maxLines = 2,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              PixelChip(
+                label = "Đổi bước này",
+                selected = false,
+                onClick = { onRerollStep(idx) },
+              )
+              PixelChip(
+                label = "Chỉ đường ↗",
+                selected = true,
+                selectedColor = colors.teal.copy(alpha = 0.35f),
+                onClick = { onOpenMaps(stop.candidate.place) },
+              )
+            }
+          }
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      if (stops.isNotEmpty()) {
+        PixelButton(
+          text = "CHIA SẺ ↗",
+          onClick = onShareCombo,
+          containerColor = colors.blue,
+          contentColor = Color.White,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      PixelButton(
+        text = "QUAY LẠI COMBO",
+        onClick = onSpinCombo,
+        modifier = Modifier.weight(1.2f),
+      )
+    }
+  }
+}
+
+@Composable
+private fun PlacesTabView(
+  allPlaces: List<Place>,
+  excludedIds: List<String>,
+  searchQuery: String,
+  onSearchChange: (String) -> Unit,
+  categoryFilter: PlaceCategory?,
+  onCategoryFilterChange: (PlaceCategory?) -> Unit,
+  onToggleBan: (String) -> Unit,
+  onToggleVisited: (Place, Boolean) -> Unit,
+  onDelete: (String) -> Unit,
+  onAddPlace: () -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  val query = searchQuery.trim().lowercase()
+  val shownPlaces = allPlaces
+    .filter { categoryFilter == null || it.category == categoryFilter }
+    .filter {
+      query.isEmpty() ||
+        it.name.lowercase().contains(query) ||
+        it.address.lowercase().contains(query) ||
+        it.notes.orEmpty().lowercase().contains(query)
+    }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Text(
+        text = "DANH SÁCH (${shownPlaces.size}/${allPlaces.size})",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 15.sp,
+        color = colors.ink,
+      )
+      PixelChip(
+        label = "+ Thêm mới",
+        selected = true,
+        selectedColor = colors.gold,
+        onClick = onAddPlace,
+      )
+    }
+    OutlinedTextField(
+      value = searchQuery,
+      onValueChange = onSearchChange,
+      label = { Text("Tìm tên quán, hoạt động, địa chỉ...") },
+      singleLine = true,
+      modifier = Modifier.fillMaxWidth(),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      PixelChip(
+        label = "Tất cả",
+        selected = categoryFilter == null,
+        onClick = { onCategoryFilterChange(null) },
+      )
+      PixelChip(
+        label = "Quán ăn",
+        selected = categoryFilter == PlaceCategory.FOOD,
+        onClick = { onCategoryFilterChange(PlaceCategory.FOOD) },
+      )
+      PixelChip(
+        label = "Nước / Chơi",
+        selected = categoryFilter == PlaceCategory.HANGOUT,
+        onClick = { onCategoryFilterChange(PlaceCategory.HANGOUT) },
+      )
+    }
+    LazyColumn(
+      modifier = Modifier.fillMaxSize(),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      items(shownPlaces, key = { it.id }) { place ->
+        val isVisited = place.notes.orEmpty().contains("Đã đến", ignoreCase = true)
+        val isBanned = place.id in excludedIds
+        SavedPlaceRow(
+          place = place,
+          isVisited = isVisited,
+          isBanned = isBanned,
+          onToggleBan = { onToggleBan(place.id) },
+          onToggleVisited = { onToggleVisited(place, isVisited) },
+          onDelete = { onDelete(place.id) },
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun PassportTabView(
+  allPlaces: List<Place>,
+  questXp: Int,
+  questsDone: Int,
+  comboCount: Int,
+  onOpenMaps: (Place) -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  val visited = allPlaces.filter { it.notes.orEmpty().contains("Đã đến", ignoreCase = true) }
+  val fiveStars = visited.filter { it.notes.orEmpty().contains("5/5★") }
+  val level = 1 + questXp / 100
+  val rankTitle = when {
+    level >= 5 -> "Huyền thoại ẩm thực"
+    level >= 3 -> "Thổ địa sành sỏi"
+    level >= 2 -> "Nhà thám hiểm"
+    else -> "Tân binh Pixel"
+  }
+  val badges = buildList {
+    if (visited.isNotEmpty()) add("🏅 Khởi hành (${visited.size} nơi)")
+    if (fiveStars.isNotEmpty()) add("⭐ Gu sành ăn (${fiveStars.size} quán 5★)")
+    if (questsDone >= 3) add("🎲 Thợ săn Quest ($questsDone)")
+    if (comboCount >= 1) add("🗺️ Bậc thầy Combo ($comboCount)")
+  }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
+  ) {
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.gold,
+      shadowOffset = 3.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+          text = "HỘ CHIẾU PIXEL • Lv.$level",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 15.sp,
+          color = Color(0xFF232230),
+        )
+        Text(
+          text = "Danh hiệu: $rankTitle",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          fontSize = 12.sp,
+          color = Color(0xFF232230),
+        )
+      }
+    }
+
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.surface,
+      shadowOffset = 2.dp,
+      contentPadding = PaddingValues(10.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PixelProgressBar(
+          progress = (questXp % 100) / 100f,
+          fillColor = colors.teal,
+        )
+        Text(
+          text = "XP: $questXp (${questXp % 100}/100 lên cấp) • Quest xong: $questsDone",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = colors.ink,
+        )
+        Text(
+          text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = colors.muted,
+        )
+      }
+    }
+
+    if (badges.isNotEmpty()) {
+      PixelPanel(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = colors.cardBg,
+        shadowOffset = 2.dp,
+        contentPadding = PaddingValues(10.dp),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text(
+            text = "HUY HIỆU ĐÃ MỞ KHÓA:",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 11.sp,
+            color = colors.ink,
+          )
+          badges.forEach { b ->
+            Text(
+              text = b,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 11.sp,
+              color = colors.teal,
+            )
+          }
+        }
+      }
+    }
+
+    Text(
+      text = "NHẬT KÝ ĐÃ ĐẾN (${visited.size}):",
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 12.sp,
+      color = colors.ink,
+    )
+    if (visited.isEmpty()) {
+      Text(
+        text = "Chưa có địa điểm nào được xác nhận \"Đã đến\".",
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        color = colors.muted,
+      )
+    } else {
+      visited.forEach { place ->
+        PixelPanel(
+          modifier = Modifier.fillMaxWidth(),
+          backgroundColor = colors.surface,
+          shadowOffset = 1.dp,
+          contentPadding = PaddingValues(10.dp),
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = place.name,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.sp,
+                color = colors.ink,
+              )
+              place.notes?.let { n ->
+                Text(
+                  text = n,
+                  fontFamily = FontFamily.Monospace,
+                  fontSize = 10.sp,
+                  color = colors.muted,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            PixelChip(
+              label = "Đi lại",
+              selected = false,
+              onClick = { onOpenMaps(place) },
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun SheetCloudTabView(
+  currentUrl: String,
+  profiles: List<SheetProfile>,
+  isImportingSheet: Boolean,
+  user: SignedInUser?,
+  placeCount: Int,
+  isCloudBusy: Boolean,
+  authMessage: String?,
+  onSelectProfile: (SheetProfile) -> Unit,
+  onDeleteProfile: (String) -> Unit,
+  onAddAndImport: (String, String) -> Unit,
+  onGoogleSignIn: () -> Unit,
+  onUploadCloud: () -> Unit,
+  onRestoreCloud: () -> Unit,
+  onSignOut: () -> Unit,
+) {
+  val colors = LocalPixelColors.current
+  var sheetName by remember { mutableStateOf("") }
+  var sheetUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
+
+  Column(
+    modifier = Modifier
+      .fillMaxSize()
+      .verticalScroll(rememberScrollState())
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.cardBg,
+      shadowOffset = 2.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "BỘ GOOGLE SHEET (${profiles.size})",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 13.sp,
+          color = colors.ink,
+        )
+        profiles.forEach { profile ->
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            PixelChip(
+              label = profile.name,
+              selected = profile.url == currentUrl,
+              onClick = { onSelectProfile(profile) },
+              modifier = Modifier.weight(1f),
+            )
+            if (profiles.size > 1) {
+              PixelChip(
+                label = "Xóa",
+                selected = false,
+                onClick = { onDeleteProfile(profile.id) },
+              )
+            }
+          }
+        }
+        OutlinedTextField(
+          value = sheetName,
+          onValueChange = { sheetName = it },
+          label = { Text("Tên gợi nhớ (vd: Nha Trang, Cafe)") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+          value = sheetUrl,
+          onValueChange = { sheetUrl = it },
+          label = { Text("Link Google Sheet") },
+          maxLines = 2,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        PixelButton(
+          text = if (isImportingSheet) "ĐANG TẢI SHEET..." else "LƯU & NẠP SHEET",
+          enabled = sheetUrl.isNotBlank() && !isImportingSheet,
+          onClick = { onAddAndImport(sheetName, sheetUrl) },
+          containerColor = colors.teal,
+          contentColor = Color.White,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+    }
+
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.surface,
+      shadowOffset = 2.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+          text = "GOOGLE ACCOUNT & CLOUD BACKUP",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 13.sp,
+          color = colors.blue,
+        )
+        if (user == null) {
+          Text(
+            text = "Đăng nhập Google để sao lưu $placeCount quán lên Drive Cloud.",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.ink,
+          )
+          PixelButton(
+            text = "ĐĂNG NHẬP GOOGLE",
+            onClick = onGoogleSignIn,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        } else {
+          Text(
+            text = "Tài khoản: ${user.displayName}",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            color = colors.ink,
+          )
+          user.email?.let {
+            Text(
+              text = it,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 10.sp,
+              color = colors.muted,
+            )
+          }
+          PixelButton(
+            text = if (isCloudBusy) "ĐANG XỬ LÝ..." else "TẢI LÊN CLOUD ($placeCount)",
+            onClick = onUploadCloud,
+            enabled = !isCloudBusy,
+            containerColor = colors.teal,
+            contentColor = Color.White,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          PixelButton(
+            text = "KHÔI PHỤC TỪ CLOUD",
+            onClick = onRestoreCloud,
+            enabled = !isCloudBusy,
+            containerColor = colors.cardBg,
+            contentColor = colors.ink,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          PixelButton(
+            text = "ĐĂNG XUẤT",
+            onClick = onSignOut,
+            containerColor = colors.coral,
+            contentColor = Color.White,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        authMessage?.let { msg ->
+          Text(
+            text = msg,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.teal,
+          )
+        }
+      }
+    }
   }
 }
