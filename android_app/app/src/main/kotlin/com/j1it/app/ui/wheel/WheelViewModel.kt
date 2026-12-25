@@ -69,6 +69,8 @@ data class WheelUiState(
   val questXp: Int = 0,
   val questsDone: Int = 0,
   val comboCount: Int = 0,
+  val streakDays: Int = 0,
+  val recentSpins: List<Place> = emptyList(),
   val userLat: Double = 0.0,
   val userLng: Double = 0.0,
   val hasRealGps: Boolean = false,
@@ -114,6 +116,7 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
         questXp = AuthPrefs.getQuestXp(application),
         questsDone = AuthPrefs.getQuestsDone(application),
         comboCount = AuthPrefs.getComboCount(application),
+        streakDays = AuthPrefs.getStreakDays(application),
       )
     }
 
@@ -503,11 +506,15 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
       if (picked != null) {
         val index = state.candidates.indexOfFirst { it.place.id == picked.place.id }
         if (index >= 0) {
+          val nextStreak = AuthPrefs.recordDailyActivity(getApplication())
+          val updatedRecent = (listOf(picked.place) + state.recentSpins.filter { it.id != picked.place.id }).take(6)
           _uiState.update {
             it.copy(
               isSpinning = true,
               pickedCandidate = picked,
               pickedIndex = index,
+              streakDays = nextStreak,
+              recentSpins = updatedRecent,
               activeQuest = MINI_QUESTS.random(),
               spinTriggerId = it.spinTriggerId + 1,
             )

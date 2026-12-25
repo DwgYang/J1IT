@@ -539,6 +539,8 @@ private fun WheelScreenContent(
               questXp = uiState.questXp,
               questsDone = uiState.questsDone,
               comboCount = uiState.comboCount,
+              streakDays = uiState.streakDays,
+              recentSpins = uiState.recentSpins,
               onOpenMaps = { place ->
                 val err = openGoogleMapsDirections(context, place)
                 if (err != null) localAlert = err
@@ -908,6 +910,63 @@ private fun WheelFilterDialog(
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
       Text(
+        text = "Chọn nhanh theo tâm trạng / giờ:",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = colors.ink,
+      )
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        PixelChip(
+          label = "☀ Ăn sáng",
+          selected = selectedCategory == PlaceCategory.FOOD && maxRadiusKm == 2.0,
+          onClick = {
+            onSelectCategory(PlaceCategory.FOOD)
+            onSelectRadius(2.0)
+            onSelectTag(null)
+          },
+        )
+        PixelChip(
+          label = "🍜 Ăn trưa",
+          selected = selectedCategory == PlaceCategory.FOOD && maxRadiusKm == 5.0,
+          onClick = {
+            onSelectCategory(PlaceCategory.FOOD)
+            onSelectRadius(5.0)
+            onSelectTag(null)
+          },
+        )
+        PixelChip(
+          label = "☕ Cafe/Chill",
+          selected = selectedCategory == PlaceCategory.HANGOUT && selectedTag == null,
+          onClick = {
+            onSelectCategory(PlaceCategory.HANGOUT)
+            onSelectTag(null)
+          },
+        )
+        PixelChip(
+          label = "🎮 Đi chơi",
+          selected = selectedTag == "Đi chơi",
+          onClick = {
+            onSelectCategory(PlaceCategory.HANGOUT)
+            onSelectTag("Đi chơi")
+          },
+        )
+        PixelChip(
+          label = "🌙 Tối/Đêm",
+          selected = selectedTag == "Tối/Đêm",
+          onClick = {
+            onSelectCategory(null)
+            onSelectTag("Tối/Đêm")
+          },
+        )
+      }
+
+      Text(
         text = "Loại địa điểm:",
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
@@ -1232,91 +1291,108 @@ private fun RoundedPixelBottomBar(
   val haptic = LocalHapticFeedback.current
   val items = listOf(
     Triple(BottomNavTab.COMBO, NavIconType.COMBO, "Combo"),
-    Triple(BottomNavTab.PLACES, NavIconType.LIST, "Quán($placeCount)"),
-    Triple(BottomNavTab.WHEEL, NavIconType.WHEEL, "Bánh xe"),
+    Triple(BottomNavTab.PLACES, NavIconType.LIST, "Quán"),
+    Triple(BottomNavTab.WHEEL, NavIconType.WHEEL, "Quay"),
     Triple(BottomNavTab.PASSPORT, NavIconType.TROPHY, "Lv.$level"),
     Triple(BottomNavTab.SHEET_CLOUD, NavIconType.CLOUD, "Sheet"),
   )
 
-  Row(
+  val dockShape = RoundedCornerShape(18.dp)
+  Box(
     modifier = Modifier
       .fillMaxWidth()
-      .background(colors.cardBg)
-      .border(2.dp, colors.border)
+      .background(colors.background)
       .navigationBarsPadding()
-      .padding(horizontal = 8.dp, vertical = 7.dp),
-    horizontalArrangement = Arrangement.spacedBy(6.dp),
-    verticalAlignment = Alignment.CenterVertically,
+      .padding(horizontal = 10.dp, vertical = 8.dp),
   ) {
-    items.forEach { (tab, iconType, label) ->
-      val isCenter = tab == BottomNavTab.WHEEL
-      val selected = activeTab == tab
-      val interactionSource = remember { MutableInteractionSource() }
-      val isPressed by interactionSource.collectIsPressedAsState()
-      val pressScale by animateFloatAsState(
-        targetValue = when {
-          isPressed -> 0.90f
-          selected -> 1.03f
-          else -> 1f
-        },
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "roundedNavScale",
-      )
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .drawBehind {
+          val offset = 3.dp.toPx()
+          val rPx = 18.dp.toPx()
+          drawRoundRect(
+            color = colors.border,
+            topLeft = Offset(offset, offset),
+            size = size,
+            cornerRadius = CornerRadius(rPx, rPx),
+          )
+        }
+        .clip(dockShape)
+        .background(colors.cardBg, dockShape)
+        .border(2.dp, colors.border, dockShape)
+        .padding(horizontal = 6.dp, vertical = 6.dp),
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      items.forEach { (tab, iconType, label) ->
+        val isCenter = tab == BottomNavTab.WHEEL
+        val selected = activeTab == tab
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val pressScale by animateFloatAsState(
+          targetValue = when {
+            isPressed -> 0.90f
+            selected -> 1.03f
+            else -> 1f
+          },
+          animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+          label = "roundedNavScale",
+        )
 
-      val bg = when {
-        isCenter && selected -> colors.gold
-        isCenter -> colors.gold.copy(alpha = 0.72f)
-        selected -> colors.teal.copy(alpha = 0.35f)
-        else -> colors.surface
-      }
-      val fg = if (isCenter) Color(0xFF232230) else colors.ink
-      val tabShape = RoundedCornerShape(12.dp)
+        val bg = when {
+          isCenter && selected -> colors.gold
+          isCenter -> Color(0xFFFFE38F)
+          selected -> colors.teal
+          else -> colors.surface
+        }
+        val fg = when {
+          isCenter -> Color(0xFF232230)
+          selected -> Color.White
+          else -> colors.ink
+        }
+        val tabShape = RoundedCornerShape(12.dp)
 
-      Box(
-        modifier = Modifier
-          .weight(if (isCenter) 1.22f else 1f)
-          .height(if (isCenter) 52.dp else 46.dp)
-          .graphicsLayer {
-            scaleX = pressScale
-            scaleY = pressScale
-          }
-          .drawBehind {
-            val offset = if (selected) 2.5.dp.toPx() else 1.5.dp.toPx()
-            val rPx = 12.dp.toPx()
-            drawRoundRect(
+        Box(
+          modifier = Modifier
+            .weight(if (isCenter) 1.2f else 1f)
+            .height(if (isCenter) 50.dp else 44.dp)
+            .graphicsLayer {
+              scaleX = pressScale
+              scaleY = pressScale
+            }
+            .clip(tabShape)
+            .background(bg, tabShape)
+            .border(
+              width = if (selected || isCenter) 2.dp else 1.5.dp,
               color = colors.border,
-              topLeft = Offset(offset, offset),
-              size = size,
-              cornerRadius = CornerRadius(rPx, rPx),
+              shape = tabShape,
+            )
+            .clickable(
+              interactionSource = interactionSource,
+              indication = null,
+            ) {
+              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+              onSelectTab(tab)
+            }
+            .padding(horizontal = 2.dp, vertical = 2.dp),
+          contentAlignment = Alignment.Center,
+        ) {
+          Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+          ) {
+            NavVectorIcon(type = iconType, tint = fg)
+            Text(
+              text = label,
+              fontFamily = FontFamily.Monospace,
+              fontWeight = if (selected || isCenter) FontWeight.ExtraBold else FontWeight.Bold,
+              fontSize = if (isCenter) 10.sp else 9.sp,
+              color = fg,
+              maxLines = 1,
+              softWrap = false,
             )
           }
-          .clip(tabShape)
-          .background(bg, tabShape)
-          .border(if (selected) 2.dp else 1.5.dp, colors.border, tabShape)
-          .clickable(
-            interactionSource = interactionSource,
-            indication = null,
-          ) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onSelectTab(tab)
-          }
-          .padding(horizontal = 2.dp, vertical = 3.dp),
-        contentAlignment = Alignment.Center,
-      ) {
-        Column(
-          horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-          NavVectorIcon(type = iconType, tint = fg)
-          Text(
-            text = label,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = if (selected || isCenter) FontWeight.ExtraBold else FontWeight.SemiBold,
-            fontSize = if (isCenter) 10.sp else 9.sp,
-            color = fg,
-            maxLines = 1,
-            softWrap = false,
-          )
         }
       }
     }
@@ -1888,6 +1964,8 @@ private fun PassportTabView(
   questXp: Int,
   questsDone: Int,
   comboCount: Int,
+  streakDays: Int,
+  recentSpins: List<Place>,
   onOpenMaps: (Place) -> Unit,
 ) {
   val colors = LocalPixelColors.current
@@ -1956,11 +2034,44 @@ private fun PassportTabView(
           color = colors.ink,
         )
         Text(
-          text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm",
+          text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm • Chuỗi: $streakDays ngày 🔥",
           fontFamily = FontFamily.Monospace,
           fontSize = 11.sp,
           color = colors.muted,
         )
+      }
+    }
+
+    if (recentSpins.isNotEmpty()) {
+      PixelPanel(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = colors.cardBg,
+        shadowOffset = 2.dp,
+        contentPadding = PaddingValues(10.dp),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Text(
+            text = "VỪA QUAY GẦN ĐÂY (${recentSpins.size}):",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 11.sp,
+            color = colors.ink,
+          )
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+          ) {
+            recentSpins.forEach { sp ->
+              PixelChip(
+                label = "${sp.name} ↗",
+                selected = false,
+                onClick = { onOpenMaps(sp) },
+              )
+            }
+          }
+        }
       }
     }
 

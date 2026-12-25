@@ -430,72 +430,92 @@ fun NavVectorIcon(
   tint: Color,
   modifier: Modifier = Modifier,
 ) {
+  // Crisp 12x12 pixel-grid icons rendered with sharp pixel blocks.
+  val grid = when (type) {
+    NavIconType.COMBO -> listOf(
+      "....1111....",
+      "...1....1...",
+      "..1..11..1..",
+      "..1.1111.1..",
+      "...1....1...",
+      ".....11.....",
+      "..11....11..",
+      ".1..1..1..1.",
+      ".1111..1111.",
+      "..11....11..",
+      "............",
+      "............",
+    )
+    NavIconType.LIST -> listOf(
+      "............",
+      ".11..111111.",
+      ".11..111111.",
+      "............",
+      ".11..111111.",
+      ".11..111111.",
+      "............",
+      ".11..111111.",
+      ".11..111111.",
+      "............",
+      "............",
+      "............",
+    )
+    NavIconType.WHEEL -> listOf(
+      "...111111...",
+      "..1..11..1..",
+      ".1.1.11.1.1.",
+      "1...1111...1",
+      "1..111111..1",
+      "11111..11111",
+      "11111..11111",
+      "1..111111..1",
+      "1...1111...1",
+      ".1.1.11.1.1.",
+      "..1..11..1..",
+      "...111111...",
+    )
+    NavIconType.TROPHY -> listOf(
+      "..11111111..",
+      "111111111111",
+      "1.11111111.1",
+      "1.11111111.1",
+      ".1111111111.",
+      "...111111...",
+      ".....11.....",
+      ".....11.....",
+      "...111111...",
+      "..11111111..",
+      "............",
+      "............",
+    )
+    NavIconType.CLOUD -> listOf(
+      "............",
+      "....1111....",
+      "...111111...",
+      "..11111111..",
+      ".1111111111.",
+      "111111111111",
+      "111111111111",
+      ".1111111111.",
+      "............",
+      "....1..1....",
+      "............",
+      "............",
+    )
+  }
+
   Canvas(modifier = modifier.size(20.dp)) {
-    val w = size.width
-    val h = size.height
-    val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-    when (type) {
-      NavIconType.WHEEL -> {
-        val c = Offset(w / 2f, h / 2f)
-        val r = w * 0.40f
-        drawCircle(color = tint, radius = r, center = c, style = stroke)
-        drawCircle(color = tint, radius = r * 0.25f, center = c)
-        for (i in 0 until 6) {
-          val a = Math.toRadians(i * 60.0)
-          drawLine(
+    val cellW = size.width / 12f
+    val cellH = size.height / 12f
+    grid.forEachIndexed { y, row ->
+      row.forEachIndexed { x, ch ->
+        if (ch == '1') {
+          drawRect(
             color = tint,
-            start = c,
-            end = Offset(c.x + (r * kotlin.math.cos(a)).toFloat(), c.y + (r * kotlin.math.sin(a)).toFloat()),
-            strokeWidth = w * 0.08f,
-            cap = StrokeCap.Round,
+            topLeft = Offset(x * cellW, y * cellH),
+            size = Size(cellW + 0.5f, cellH + 0.5f),
           )
         }
-      }
-      NavIconType.COMBO -> {
-        drawCircle(color = tint, radius = w * 0.11f, center = Offset(w * 0.22f, h * 0.25f))
-        drawCircle(color = tint, radius = w * 0.11f, center = Offset(w * 0.78f, h * 0.50f))
-        drawCircle(color = tint, radius = w * 0.11f, center = Offset(w * 0.25f, h * 0.78f))
-        val path = Path().apply {
-          moveTo(w * 0.30f, h * 0.28f)
-          lineTo(w * 0.70f, h * 0.48f)
-          lineTo(w * 0.33f, h * 0.74f)
-        }
-        drawPath(path, color = tint, style = stroke)
-      }
-      NavIconType.LIST -> {
-        for (row in 0 until 3) {
-          val y = h * (0.26f + row * 0.24f)
-          drawCircle(color = tint, radius = w * 0.06f, center = Offset(w * 0.20f, y))
-          drawLine(
-            color = tint,
-            start = Offset(w * 0.35f, y),
-            end = Offset(w * 0.84f, y),
-            strokeWidth = w * 0.10f,
-            cap = StrokeCap.Round,
-          )
-        }
-      }
-      NavIconType.TROPHY -> {
-        val cup = Path().apply {
-          moveTo(w * 0.26f, h * 0.20f)
-          lineTo(w * 0.74f, h * 0.20f)
-          lineTo(w * 0.66f, h * 0.54f)
-          lineTo(w * 0.34f, h * 0.54f)
-          close()
-        }
-        drawPath(cup, color = tint, style = stroke)
-        drawLine(tint, Offset(w * 0.50f, h * 0.54f), Offset(w * 0.50f, h * 0.76f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
-        drawLine(tint, Offset(w * 0.32f, h * 0.78f), Offset(w * 0.68f, h * 0.78f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
-      }
-      NavIconType.CLOUD -> {
-        drawRoundRect(
-          color = tint,
-          topLeft = Offset(w * 0.16f, h * 0.36f),
-          size = Size(w * 0.68f, h * 0.38f),
-          cornerRadius = CornerRadius(w * 0.19f, w * 0.19f),
-          style = stroke,
-        )
-        drawCircle(color = tint, radius = w * 0.16f, center = Offset(w * 0.44f, h * 0.36f), style = stroke)
       }
     }
   }

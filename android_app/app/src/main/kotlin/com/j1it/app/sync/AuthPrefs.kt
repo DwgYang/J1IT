@@ -32,6 +32,8 @@ object AuthPrefs {
   private const val KEY_QUESTS_DONE = "quests_done"
   private const val KEY_COMBO_COUNT = "combo_count"
   private const val KEY_REMINDER_ENABLED = "reminder_enabled"
+  private const val KEY_STREAK_DAYS = "streak_days"
+  private const val KEY_LAST_ACTIVE_DAY = "last_active_day"
   const val DEFAULT_BACKEND_URL = "http://10.0.2.2:8080"
 
   fun getUser(context: Context): SignedInUser? {
@@ -164,6 +166,27 @@ object AuthPrefs {
       .putBoolean(KEY_REMINDER_ENABLED, enabled)
       .apply()
   }
+
+  fun recordDailyActivity(context: Context): Int {
+    val prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    val today = java.time.LocalDate.now().toEpochDay()
+    val lastDay = prefs.getLong(KEY_LAST_ACTIVE_DAY, -1L)
+    val currentStreak = prefs.getInt(KEY_STREAK_DAYS, 0)
+    val nextStreak = when {
+      lastDay == today -> currentStreak.coerceAtLeast(1)
+      lastDay == today - 1L -> currentStreak + 1
+      else -> 1
+    }
+    prefs.edit()
+      .putLong(KEY_LAST_ACTIVE_DAY, today)
+      .putInt(KEY_STREAK_DAYS, nextStreak)
+      .apply()
+    return nextStreak
+  }
+
+  fun getStreakDays(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_STREAK_DAYS, 0)
 
   fun clear(context: Context) {
     val sheet = getSheetUrl(context)
