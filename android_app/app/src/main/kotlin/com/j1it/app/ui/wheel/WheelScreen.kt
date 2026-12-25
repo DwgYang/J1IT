@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -71,10 +70,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -85,6 +84,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -120,15 +120,13 @@ private enum class BottomNavTab {
   SHEET_CLOUD,
 }
 
-private val ModernWheelPalette = listOf(
-  Color(0xFFFF5A5F), // Coral
-  Color(0xFFFFB703), // Amber
-  Color(0xFF10B981), // Mint
-  Color(0xFF0EA5E9), // Sky
-  Color(0xFF6366F1), // Indigo
-  Color(0xFFF97316), // Tangerine
-  Color(0xFFEC4899), // Rose
-  Color(0xFF14B8A6), // Teal
+private val WheelSliceColors = listOf(
+  PixelPalette.Coral,
+  PixelPalette.Orange,
+  PixelPalette.Teal,
+  PixelPalette.Blue,
+  PixelPalette.Purple,
+  PixelPalette.Gold,
 )
 
 @Composable
@@ -139,9 +137,9 @@ fun WheelScreen(
   viewModel: WheelViewModel = viewModel(),
 ) {
   val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-  val colors = if (uiState.isDarkMode) DarkJ1itColors else LightJ1itColors
+  val pixelColors = if (uiState.isDarkMode) DarkPixelColors else LightPixelColors
 
-  CompositionLocalProvider(LocalJ1itColors provides colors) {
+  CompositionLocalProvider(LocalPixelColors provides pixelColors) {
     WheelScreenContent(
       uiState = uiState,
       sharedLink = sharedLink,
@@ -160,13 +158,14 @@ private fun WheelScreenContent(
   viewModel: WheelViewModel,
   modifier: Modifier = Modifier,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   val context = LocalContext.current
   val haptic = LocalHapticFeedback.current
 
   var activeTab by remember { mutableStateOf(BottomNavTab.WHEEL) }
-  var showAddPlaceModal by remember { mutableStateOf(false) }
-  var showSettingsMenu by remember { mutableStateOf(false) }
+  var showFilterDialog by remember { mutableStateOf(false) }
+  var showAddPlaceDialog by remember { mutableStateOf(false) }
+  var showMenu by remember { mutableStateOf(false) }
   var ratingTargetPlace by remember { mutableStateOf<Place?>(null) }
   var listCategoryFilter by remember { mutableStateOf<PlaceCategory?>(null) }
   var listSearchQuery by remember { mutableStateOf("") }
@@ -301,15 +300,14 @@ private fun WheelScreenContent(
     modifier = modifier.fillMaxSize(),
     containerColor = colors.background,
     topBar = {
-      ModernTopBar(
-        placeCount = uiState.allPlaces.size,
-        showMenu = showSettingsMenu,
+      PixelTopBar(
+        showMenu = showMenu,
         isImportingSheet = uiState.isImportingSheet,
         isSpinning = uiState.isSpinning,
         soundEnabled = uiState.soundEnabled,
         isReminderEnabled = uiState.isReminderEnabled,
         isDarkMode = uiState.isDarkMode,
-        onToggleMenu = { showSettingsMenu = it },
+        onToggleMenu = { showMenu = it },
         onImportSheet = { viewModel.importSheet(uiState.sheetUrl) },
         onResetWheel = {
           viewModel.resetWheel()
@@ -329,11 +327,11 @@ private fun WheelScreenContent(
           }
         },
         onToggleDarkMode = viewModel::toggleDarkMode,
-        onAddPlaceClick = { showAddPlaceModal = true },
+        onAddClick = { showAddPlaceDialog = true },
       )
     },
     bottomBar = {
-      FloatingBottomBar(
+      RoundedPixelBottomBar(
         activeTab = activeTab,
         placeCount = uiState.allPlaces.size,
         level = 1 + uiState.questXp / 100,
@@ -349,14 +347,27 @@ private fun WheelScreenContent(
     Box(
       modifier = Modifier
         .fillMaxSize()
-        .padding(innerPadding),
+        .padding(innerPadding)
+        .drawBehind {
+          val step = 22.dp.toPx()
+          val dotColor = colors.ink.copy(alpha = 0.05f)
+          var x = step / 2f
+          while (x < size.width) {
+            var y = step / 2f
+            while (y < size.height) {
+              drawCircle(color = dotColor, radius = 1.6f, center = Offset(x, y))
+              y += step
+            }
+            x += step
+          }
+        },
     ) {
       AnimatedContent(
         targetState = activeTab,
         transitionSpec = {
           fadeIn(tween(180)) togetherWith fadeOut(tween(140))
         },
-        label = "modernTabTransition",
+        label = "roundedPixelTab",
       ) { tab ->
         when (tab) {
           BottomNavTab.WHEEL -> {
@@ -364,7 +375,7 @@ private fun WheelScreenContent(
               modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
               horizontalAlignment = Alignment.CenterHorizontally,
               verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -374,29 +385,28 @@ private fun WheelScreenContent(
                 exit = fadeOut() + shrinkVertically(),
               ) {
                 uiState.lastNavigatedPlace?.let { navPlace ->
-                  BentoCard(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 16.dp),
-                    backgroundColor = colors.surface,
-                    contentPadding = PaddingValues(14.dp),
+                  PixelPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = colors.cardBg,
+                    shadowOffset = 2.dp,
+                    contentPadding = PaddingValues(10.dp),
                   ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                       Text(
-                        text = "Bạn vừa chỉ đường tới \"${navPlace.name}\". Đã đến trải nghiệm chưa?",
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
+                        text = "Bạn vừa mở chỉ đường tới \"${navPlace.name}\". Đã đến chưa?",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
                         color = colors.ink,
                       )
                       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BentoChip(
+                        PixelChip(
                           label = "Đã đến & Đánh giá ★",
                           selected = true,
-                          selectedColor = colors.mint,
-                          selectedTextColor = Color.White,
+                          selectedColor = colors.teal.copy(alpha = 0.35f),
                           onClick = { ratingTargetPlace = navPlace },
                         )
-                        BentoChip(
+                        PixelChip(
                           label = "Chưa / Đổi ý",
                           selected = false,
                           onClick = viewModel::dismissLastNavigated,
@@ -407,32 +417,22 @@ private fun WheelScreenContent(
                 }
               }
 
-              CompactFilterStrip(
-                selectedCategory = uiState.selectedCategory,
-                selectedTag = uiState.selectedTag,
-                availableTags = uiState.availableTags,
+              // Single compact filter button merging all wheel options
+              val filterSummary = buildFilterSummary(
+                category = uiState.selectedCategory,
                 maxRadiusKm = uiState.maxRadiusKm,
                 onlyUnvisited = uiState.onlyUnvisited,
+                selectedTag = uiState.selectedTag,
                 excludedCount = uiState.excludedIds.size,
                 hasRealGps = uiState.hasRealGps,
-                isLocating = uiState.isLocating,
-                onSelectCategory = viewModel::setCategory,
-                onSelectTag = viewModel::setTagFilter,
-                onSelectRadius = viewModel::setRadiusKm,
-                onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
-                onResetExclusions = viewModel::resetExclusions,
-                onRefreshGps = {
-                  if (LocationHelper.hasLocationPermission(context)) {
-                    viewModel.refreshGpsLocation()
-                  } else {
-                    locationPermissionLauncher.launch(
-                      arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                      )
-                    )
-                  }
-                },
+              )
+              PixelButton(
+                text = "⚙ BỘ LỌC: $filterSummary",
+                onClick = { showFilterDialog = true },
+                containerColor = colors.cardBg,
+                contentColor = colors.ink,
+                fontSize = 11.sp,
+                modifier = Modifier.fillMaxWidth(),
               )
 
               AnimatedVisibility(
@@ -441,27 +441,25 @@ private fun WheelScreenContent(
                 exit = fadeOut() + shrinkVertically(),
               ) {
                 uiState.statusMessage?.let { msg ->
-                  BentoCard(
-                    modifier = Modifier
-                      .fillMaxWidth()
-                      .padding(horizontal = 16.dp),
-                    backgroundColor = colors.surfaceElevated,
-                    elevation = 1.dp,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                  PixelPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    backgroundColor = colors.cardBg,
+                    shadowOffset = 2.dp,
+                    contentPadding = PaddingValues(8.dp),
                   ) {
                     Text(
                       text = msg,
-                      fontSize = 12.sp,
-                      fontWeight = FontWeight.Medium,
+                      fontFamily = FontFamily.Monospace,
+                      fontSize = 11.sp,
                       color = colors.ink,
                     )
                   }
                 }
               }
 
-              Spacer(modifier = Modifier.height(4.dp))
+              Spacer(modifier = Modifier.height(2.dp))
 
-              ModernLuckyWheel(
+              LuckyWheelWithCenterButton(
                 candidates = uiState.candidates,
                 rotationProvider = { rotation.value },
                 isSpinning = uiState.isSpinning,
@@ -473,28 +471,25 @@ private fun WheelScreenContent(
               )
 
               if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
-                BentoCard(
-                  modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                ) {
+                PixelPanel(backgroundColor = colors.cardBg) {
                   Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                   ) {
                     Text(
                       text = if (uiState.allPlaces.isEmpty()) {
-                        "Chưa có địa điểm nào. Hãy mở tab Cloud bên dưới để nạp Google Sheet."
+                        "Chưa có quán nào. Hãy mở tab Sheet ở dưới để nạp."
                       } else {
-                        "Không có địa điểm nào khớp bộ lọc hiện tại."
+                        "Không có quán nào khớp bộ lọc hoặc bạn đã ẩn hết."
                       },
-                      fontSize = 13.sp,
-                      color = colors.muted,
+                      fontFamily = FontFamily.Monospace,
+                      fontSize = 12.sp,
+                      color = colors.ink,
                     )
                     if (uiState.excludedIds.isNotEmpty()) {
-                      BentoButton(
-                        text = "Bỏ ẩn tất cả (${uiState.excludedIds.size})",
+                      PixelButton(
+                        text = "BỎ ẨN TẤT CẢ (${uiState.excludedIds.size})",
                         onClick = viewModel::resetExclusions,
                       )
                     }
@@ -534,7 +529,7 @@ private fun WheelScreenContent(
                 }
               },
               onDelete = viewModel::deletePlace,
-              onAddPlace = { showAddPlaceModal = true },
+              onAddPlace = { showAddPlaceDialog = true },
             )
           }
 
@@ -582,7 +577,7 @@ private fun WheelScreenContent(
         activeReaction = ReactionType.DISAPPOINTED
       },
     ) {
-      WinnerPopupCard(
+      EatOrSkipPopup(
         candidate = result,
         activeQuest = uiState.activeQuest,
         onCompleteQuest = viewModel::completeActiveQuest,
@@ -608,8 +603,43 @@ private fun WheelScreenContent(
     ReactionOverlay(type = reaction)
   }
 
+  if (showFilterDialog) {
+    WheelFilterDialog(
+      selectedCategory = uiState.selectedCategory,
+      selectedTag = uiState.selectedTag,
+      availableTags = uiState.availableTags,
+      maxRadiusKm = uiState.maxRadiusKm,
+      onlyUnvisited = uiState.onlyUnvisited,
+      excludedCount = uiState.excludedIds.size,
+      hasRealGps = uiState.hasRealGps,
+      isLocating = uiState.isLocating,
+      onSelectCategory = viewModel::setCategory,
+      onSelectTag = viewModel::setTagFilter,
+      onSelectRadius = viewModel::setRadiusKm,
+      onToggleUnvisited = { viewModel.setOnlyUnvisited(!uiState.onlyUnvisited) },
+      onResetExclusions = viewModel::resetExclusions,
+      onResetAll = {
+        viewModel.resetWheel()
+        scope.launch { rotation.animateTo(0f, tween(350)) }
+      },
+      onRefreshGps = {
+        if (LocationHelper.hasLocationPermission(context)) {
+          viewModel.refreshGpsLocation()
+        } else {
+          locationPermissionLauncher.launch(
+            arrayOf(
+              Manifest.permission.ACCESS_FINE_LOCATION,
+              Manifest.permission.ACCESS_COARSE_LOCATION,
+            )
+          )
+        }
+      },
+      onDismiss = { showFilterDialog = false },
+    )
+  }
+
   ratingTargetPlace?.let { target ->
-    RatePlaceModal(
+    RatePlaceDialog(
       place = target,
       onDismiss = { ratingTargetPlace = null },
       onSave = { stars, comment ->
@@ -619,30 +649,36 @@ private fun WheelScreenContent(
     )
   }
 
-  if (showAddPlaceModal) {
-    AddPlaceModal(
+  if (showAddPlaceDialog) {
+    AddPlaceManualDialog(
       isGoogleSignedIn = uiState.currentUser != null,
-      onDismiss = { showAddPlaceModal = false },
+      onDismiss = { showAddPlaceDialog = false },
       onAdd = { name, addr, cat, review, dish, tags, syncToSheet ->
         viewModel.addPlaceManual(name, addr, cat, review, dish, tags, syncToSheet)
-        showAddPlaceModal = false
+        showAddPlaceDialog = false
       },
     )
   }
 
   val alertText = localAlert ?: uiState.errorMessage
   if (alertText != null) {
-    BentoModal(
-      title = "Thông báo",
-      accentColor = colors.danger,
+    PixelDialogWindow(
+      title = "THÔNG BÁO",
+      headerColor = colors.coral,
+      headerTextColor = Color.White,
       onDismiss = {
         localAlert = null
         viewModel.clearError()
       },
     ) {
-      Text(text = alertText, fontSize = 13.sp, color = colors.ink)
-      BentoButton(
-        text = "Đóng",
+      Text(
+        text = alertText,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+        color = colors.ink,
+      )
+      PixelButton(
+        text = "ĐÓNG",
         onClick = {
           localAlert = null
           viewModel.clearError()
@@ -653,9 +689,35 @@ private fun WheelScreenContent(
   }
 }
 
+private fun buildFilterSummary(
+  category: PlaceCategory?,
+  maxRadiusKm: Double,
+  onlyUnvisited: Boolean,
+  selectedTag: String?,
+  excludedCount: Int,
+  hasRealGps: Boolean,
+): String {
+  val parts = mutableListOf<String>()
+  parts.add(
+    when (category) {
+      null -> "Tất cả"
+      PlaceCategory.FOOD -> "Quán ăn"
+      PlaceCategory.HANGOUT -> "Nước/Chơi"
+    }
+  )
+  if (maxRadiusKm > 0.0) {
+    parts.add("<${maxRadiusKm.toInt()}km")
+  } else if (hasRealGps) {
+    parts.add("GPS✓")
+  }
+  if (onlyUnvisited) parts.add("Chưa đi")
+  if (!selectedTag.isNullOrBlank()) parts.add("#$selectedTag")
+  if (excludedCount > 0) parts.add("Ẩn $excludedCount")
+  return parts.joinToString(" • ")
+}
+
 @Composable
-private fun ModernTopBar(
-  placeCount: Int,
+private fun PixelTopBar(
   showMenu: Boolean,
   isImportingSheet: Boolean,
   isSpinning: Boolean,
@@ -668,153 +730,154 @@ private fun ModernTopBar(
   onToggleSound: () -> Unit,
   onToggleReminder: () -> Unit,
   onToggleDarkMode: () -> Unit,
-  onAddPlaceClick: () -> Unit,
+  onAddClick: () -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   Row(
     modifier = Modifier
       .fillMaxWidth()
-      .background(colors.background)
+      .background(colors.cardBg)
+      .border(1.5.dp, colors.border)
       .statusBarsPadding()
-      .padding(horizontal = 16.dp, vertical = 10.dp),
+      .padding(horizontal = 12.dp, vertical = 8.dp),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Row(
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Box {
-        Box(
-          modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.border, RoundedCornerShape(12.dp))
-            .clickable { onToggleMenu(true) },
-          contentAlignment = Alignment.Center,
-        ) {
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(3) {
-              Box(
-                modifier = Modifier
-                  .width(16.dp)
-                  .height(2.dp)
-                  .clip(BentoPillShape)
-                  .background(colors.ink),
-              )
-            }
+    Box {
+      Box(
+        modifier = Modifier
+          .size(36.dp)
+          .clip(RoundedCornerShape(10.dp))
+          .background(colors.surface, RoundedCornerShape(10.dp))
+          .border(1.5.dp, colors.border, RoundedCornerShape(10.dp))
+          .clickable { onToggleMenu(true) },
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          repeat(3) {
+            Box(
+              modifier = Modifier
+                .width(16.dp)
+                .height(2.dp)
+                .background(colors.ink),
+            )
           }
-        }
-
-        DropdownMenu(
-          expanded = showMenu,
-          onDismissRequest = { onToggleMenu(false) },
-          modifier = Modifier.background(colors.surface),
-        ) {
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = if (isImportingSheet) "Đang đồng bộ Sheet..." else "Cập nhật Google Sheet",
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-              )
-            },
-            enabled = !isImportingSheet,
-            onClick = {
-              onToggleMenu(false)
-              onImportSheet()
-            },
-          )
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = "Làm mới vòng quay",
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-              )
-            },
-            enabled = !isSpinning,
-            onClick = {
-              onToggleMenu(false)
-              onResetWheel()
-            },
-          )
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = if (soundEnabled) "Âm thanh: Đang bật" else "Âm thanh: Đang tắt",
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-              )
-            },
-            onClick = {
-              onToggleMenu(false)
-              onToggleSound()
-            },
-          )
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = if (isReminderEnabled) "Nhắc giờ ăn: Bật (11:30 & 18:00)" else "Nhắc giờ ăn: Tắt",
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-              )
-            },
-            onClick = {
-              onToggleMenu(false)
-              onToggleReminder()
-            },
-          )
-          DropdownMenuItem(
-            text = {
-              Text(
-                text = if (isDarkMode) "Giao diện: Chuyển sang Sáng" else "Giao diện: Chuyển sang Tối",
-                fontWeight = FontWeight.Medium,
-                color = colors.ink,
-              )
-            },
-            onClick = {
-              onToggleMenu(false)
-              onToggleDarkMode()
-            },
-          )
         }
       }
 
-      CrispAppLogo(
-        resId = R.drawable.ic_launcher_art,
-        contentDescription = "J1IT",
-        modifier = Modifier.size(34.dp),
-      )
-
-      Column {
-        Text(
-          text = "J1IT",
-          fontWeight = FontWeight.ExtraBold,
-          fontSize = 18.sp,
-          color = colors.ink,
+      DropdownMenu(
+        expanded = showMenu,
+        onDismissRequest = { onToggleMenu(false) },
+        modifier = Modifier
+          .background(colors.cardBg)
+          .border(2.dp, colors.border, RoundedCornerShape(12.dp)),
+      ) {
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = if (isImportingSheet) "Đang tải Sheet..." else "Cập nhật Sheet",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              color = colors.ink,
+            )
+          },
+          enabled = !isImportingSheet,
+          onClick = {
+            onToggleMenu(false)
+            onImportSheet()
+          },
         )
-        Text(
-          text = "$placeCount địa điểm",
-          fontSize = 11.sp,
-          color = colors.muted,
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = "Làm mới vòng quay",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              color = colors.ink,
+            )
+          },
+          enabled = !isSpinning,
+          onClick = {
+            onToggleMenu(false)
+            onResetWheel()
+          },
+        )
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = if (soundEnabled) "Âm thanh: Bật" else "Âm thanh: Tắt",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              color = colors.ink,
+            )
+          },
+          onClick = {
+            onToggleMenu(false)
+            onToggleSound()
+          },
+        )
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = if (isReminderEnabled) "Nhắc giờ ăn: Bật ⏰" else "Nhắc giờ ăn: Tắt",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              color = colors.ink,
+            )
+          },
+          onClick = {
+            onToggleMenu(false)
+            onToggleReminder()
+          },
+        )
+        DropdownMenuItem(
+          text = {
+            Text(
+              text = if (isDarkMode) "Giao diện: Tối 🌙" else "Giao diện: Sáng ☀",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.Bold,
+              color = colors.ink,
+            )
+          },
+          onClick = {
+            onToggleMenu(false)
+            onToggleDarkMode()
+          },
         )
       }
     }
 
-    BentoChip(
-      label = "+ Thêm",
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+      PixelSprite(
+        resId = R.drawable.ic_launcher_art,
+        contentDescription = "J1IT",
+        modifier = Modifier
+          .size(28.dp)
+          .border(1.5.dp, colors.border, RoundedCornerShape(8.dp)),
+      )
+      Text(
+        text = "J1IT",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = 18.sp,
+        color = colors.ink,
+      )
+    }
+
+    PixelChip(
+      label = "+ THÊM",
       selected = true,
-      selectedColor = colors.primary,
-      selectedTextColor = Color.White,
-      onClick = onAddPlaceClick,
+      selectedColor = colors.gold,
+      onClick = onAddClick,
     )
   }
 }
 
 @Composable
-private fun CompactFilterStrip(
+private fun WheelFilterDialog(
   selectedCategory: PlaceCategory?,
   selectedTag: String?,
   availableTags: List<String>,
@@ -828,119 +891,170 @@ private fun CompactFilterStrip(
   onSelectRadius: (Double) -> Unit,
   onToggleUnvisited: () -> Unit,
   onResetExclusions: () -> Unit,
+  onResetAll: () -> Unit,
   onRefreshGps: () -> Unit,
+  onDismiss: () -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(8.dp),
+  val colors = LocalPixelColors.current
+  PixelDialogWindow(
+    title = "TÙY CHỌN BỘ LỌC",
+    headerColor = colors.gold,
+    onDismiss = onDismiss,
   ) {
-    Row(
+    Column(
       modifier = Modifier
         .fillMaxWidth()
-        .horizontalScroll(rememberScrollState())
-        .padding(horizontal = 16.dp),
-      horizontalArrangement = Arrangement.spacedBy(8.dp),
-      verticalAlignment = Alignment.CenterVertically,
+        .verticalScroll(rememberScrollState()),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      BentoChip(
-        label = "Tất cả",
-        selected = selectedCategory == null,
-        onClick = { onSelectCategory(null) },
+      Text(
+        text = "Loại địa điểm:",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = colors.ink,
       )
-      BentoChip(
-        label = "Ăn uống",
-        selected = selectedCategory == PlaceCategory.FOOD,
-        selectedColor = colors.primary,
-        selectedTextColor = Color.White,
-        onClick = { onSelectCategory(PlaceCategory.FOOD) },
-      )
-      BentoChip(
-        label = "Nước & Chơi",
-        selected = selectedCategory == PlaceCategory.HANGOUT,
-        selectedColor = colors.indigo,
-        selectedTextColor = Color.White,
-        onClick = { onSelectCategory(PlaceCategory.HANGOUT) },
-      )
-      BentoChip(
-        label = "Chưa đi",
-        selected = onlyUnvisited,
-        selectedColor = colors.amber,
-        selectedTextColor = Color(0xFF18181B),
-        onClick = onToggleUnvisited,
-      )
-      BentoChip(
-        label = when {
-          isLocating -> "Đang tìm GPS..."
-          hasRealGps -> "GPS ✓"
-          else -> "Bật GPS"
-        },
-        selected = hasRealGps,
-        selectedColor = colors.mint,
-        selectedTextColor = Color.White,
-        onClick = onRefreshGps,
-      )
-      listOf(2.0 to "<2 km", 5.0 to "<5 km", 10.0 to "<10 km", 0.0 to "Mọi nơi").forEach { (km, label) ->
-        BentoChip(
-          label = label,
-          selected = maxRadiusKm == km,
-          selectedColor = colors.sky,
-          selectedTextColor = Color.White,
-          onClick = { onSelectRadius(km) },
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        PixelChip(
+          label = "Tất cả",
+          selected = selectedCategory == null,
+          onClick = { onSelectCategory(null) },
+          modifier = Modifier.weight(1f),
+        )
+        PixelChip(
+          label = "Quán ăn",
+          selected = selectedCategory == PlaceCategory.FOOD,
+          onClick = { onSelectCategory(PlaceCategory.FOOD) },
+          modifier = Modifier.weight(1f),
+        )
+        PixelChip(
+          label = "Nước/Chơi",
+          selected = selectedCategory == PlaceCategory.HANGOUT,
+          onClick = { onSelectCategory(PlaceCategory.HANGOUT) },
+          modifier = Modifier.weight(1.1f),
         )
       }
-    }
 
-    if (availableTags.isNotEmpty() || excludedCount > 0) {
+      PixelChip(
+        label = if (onlyUnvisited) "Chỉ quay quán chưa đi ✓" else "Chỉ quay quán chưa đi",
+        selected = onlyUnvisited,
+        selectedColor = colors.coral.copy(alpha = 0.35f),
+        onClick = onToggleUnvisited,
+        modifier = Modifier.fillMaxWidth(),
+      )
+
+      Text(
+        text = "Vị trí & Bán kính:",
+        fontFamily = FontFamily.Monospace,
+        fontWeight = FontWeight.Bold,
+        fontSize = 11.sp,
+        color = colors.ink,
+      )
       Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .horizontalScroll(rememberScrollState())
-          .padding(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+      ) {
+        PixelChip(
+          label = when {
+            isLocating -> "GPS..."
+            hasRealGps -> "GPS ✓"
+            else -> "GPS"
+          },
+          selected = hasRealGps,
+          onClick = onRefreshGps,
+          selectedColor = colors.teal.copy(alpha = 0.35f),
+          modifier = Modifier.weight(1f),
+        )
+        listOf(2.0 to "2km", 5.0 to "5km", 10.0 to "10km", 0.0 to "Xa").forEach { (km, label) ->
+          PixelChip(
+            label = label,
+            selected = maxRadiusKm == km,
+            onClick = { onSelectRadius(km) },
+            selectedColor = colors.teal.copy(alpha = 0.35f),
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+
+      if (availableTags.isNotEmpty()) {
+        Text(
+          text = "Tag hoạt động:",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.sp,
+          color = colors.ink,
+        )
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          availableTags.forEach { tag ->
+            PixelChip(
+              label = "#$tag",
+              selected = selectedTag == tag,
+              onClick = { onSelectTag(if (selectedTag == tag) null else tag) },
+            )
+          }
+        }
+      }
+
+      if (excludedCount > 0) {
+        PixelChip(
+          label = "Bỏ ẩn $excludedCount quán đã loại ✕",
+          selected = true,
+          selectedColor = colors.coral.copy(alpha = 0.35f),
+          onClick = onResetExclusions,
+          modifier = Modifier.fillMaxWidth(),
+        )
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        if (excludedCount > 0) {
-          BentoChip(
-            label = "Đã ẩn $excludedCount ✕",
-            selected = true,
-            selectedColor = colors.danger,
-            selectedTextColor = Color.White,
-            onClick = onResetExclusions,
-          )
-        }
-        availableTags.forEach { tag ->
-          BentoChip(
-            label = "#$tag",
-            selected = selectedTag == tag,
-            selectedColor = colors.amber,
-            selectedTextColor = Color(0xFF18181B),
-            onClick = { onSelectTag(if (selectedTag == tag) null else tag) },
-          )
-        }
+        PixelButton(
+          text = "ĐẶT LẠI",
+          onClick = onResetAll,
+          containerColor = colors.surface,
+          contentColor = colors.ink,
+          modifier = Modifier.weight(1f),
+        )
+        PixelButton(
+          text = "XONG",
+          onClick = onDismiss,
+          containerColor = colors.teal,
+          contentColor = Color.White,
+          modifier = Modifier.weight(1.2f),
+        )
       }
     }
   }
 }
 
 @Composable
-private fun ModernLuckyWheel(
+private fun LuckyWheelWithCenterButton(
   candidates: List<WheelCandidate>,
   rotationProvider: () -> Float,
   isSpinning: Boolean,
   onSpinClick: () -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   val textMeasurer = rememberTextMeasurer()
   val canSpin = !isSpinning && candidates.isNotEmpty()
   val fontSize = when {
     candidates.size > 28 -> 7.sp
-    candidates.size > 18 -> 8.5.sp
-    else -> 11.sp
+    candidates.size > 18 -> 8.sp
+    else -> 10.sp
   }
   val maxChars = when {
     candidates.size > 28 -> 8
-    candidates.size > 18 -> 10
-    else -> 12
+    candidates.size > 18 -> 9
+    else -> 11
   }
 
   val measuredLabels = remember(candidates, fontSize, maxChars) {
@@ -952,26 +1066,27 @@ private fun ModernLuckyWheel(
         text = label,
         style = TextStyle(
           color = Color.White,
+          fontFamily = FontFamily.Monospace,
           fontSize = fontSize,
-          fontWeight = FontWeight.Bold,
+          fontWeight = FontWeight.ExtraBold,
         ),
       )
     }
   }
 
-  val pulseTransition = rememberInfiniteTransition(label = "modernPulse")
+  val pulseTransition = rememberInfiniteTransition(label = "quayPulse")
   val pulseScale by pulseTransition.animateFloat(
     initialValue = 1f,
     targetValue = 1.07f,
     animationSpec = infiniteRepeatable(
-      animation = tween(durationMillis = 850),
+      animation = tween(durationMillis = 750),
       repeatMode = RepeatMode.Reverse,
     ),
-    label = "modernOrbScale",
+    label = "quayScale",
   )
 
   Box(
-    modifier = Modifier.size(324.dp),
+    modifier = Modifier.size(316.dp),
     contentAlignment = Alignment.Center,
   ) {
     Canvas(
@@ -987,26 +1102,26 @@ private fun ModernLuckyWheel(
       val radius = diameter / 2f
       val center = Offset(size.width / 2f, size.height / 2f)
 
-      // Outer ambient ring
-      drawCircle(color = colors.surface, radius = radius + 11f, center = center)
-      drawCircle(color = colors.border, radius = radius + 11f, center = center, style = Stroke(width = 3f))
+      drawCircle(color = colors.border, radius = radius + 11f, center = center)
+      drawCircle(color = colors.gold, radius = radius + 7f, center = center)
+      drawCircle(color = colors.border, radius = radius + 2f, center = center)
 
-      val rimRadius = radius + 5.5f
-      for (i in 0 until 20) {
-        val angleRad = Math.toRadians(i * 18.0)
+      val rimRadius = radius + 4.5f
+      for (i in 0 until 16) {
+        val angleRad = Math.toRadians(i * 22.5)
         val rx = center.x + (rimRadius * cos(angleRad)).toFloat()
         val ry = center.y + (rimRadius * sin(angleRad)).toFloat()
         val lit = (i + ledPhase) % 2 == 0
         drawCircle(
-          color = if (lit) colors.amber else colors.primary.copy(alpha = 0.55f),
-          radius = if (isSpinning && lit) 4.2f else 3f,
+          color = if (lit) Color.White else colors.coral,
+          radius = if (isSpinning && lit) 4.0f else 3.2f,
           center = Offset(rx, ry),
         )
       }
 
       if (candidates.isEmpty()) {
         drawArc(
-          color = colors.surfaceElevated,
+          color = Color(0xFFDAD5C9),
           startAngle = 0f,
           sweepAngle = 360f,
           useCenter = true,
@@ -1018,7 +1133,7 @@ private fun ModernLuckyWheel(
         candidates.forEachIndexed { idx, _ ->
           val startAngle = idx * sweep
           drawArc(
-            color = ModernWheelPalette[idx % ModernWheelPalette.size],
+            color = WheelSliceColors[idx % WheelSliceColors.size],
             startAngle = startAngle,
             sweepAngle = sweep,
             useCenter = true,
@@ -1026,20 +1141,20 @@ private fun ModernLuckyWheel(
             size = arcSize,
           )
           drawArc(
-            color = Color.White.copy(alpha = 0.45f),
+            color = colors.border,
             startAngle = startAngle,
             sweepAngle = sweep,
             useCenter = true,
             topLeft = topLeft,
             size = arcSize,
-            style = Stroke(width = 2f),
+            style = Stroke(width = 3f),
           )
 
           val midAngle = startAngle + sweep / 2f
           val measured = measuredLabels[idx]
           rotate(degrees = midAngle, pivot = center) {
             val textTopLeft = Offset(
-              x = center.x + radius * 0.35f,
+              x = center.x + radius * 0.34f,
               y = center.y - measured.size.height / 2f,
             )
             drawText(textLayoutResult = measured, topLeft = textTopLeft)
@@ -1048,7 +1163,6 @@ private fun ModernLuckyWheel(
       }
     }
 
-    // Top Pointer
     Canvas(
       modifier = Modifier
         .fillMaxSize()
@@ -1064,16 +1178,15 @@ private fun ModernLuckyWheel(
     ) {
       val cx = size.width / 2f
       val pointer = Path().apply {
-        moveTo(cx, 30f)
-        lineTo(cx - 15f, 2f)
-        lineTo(cx + 15f, 2f)
+        moveTo(cx, 28f)
+        lineTo(cx - 16f, 2f)
+        lineTo(cx + 16f, 2f)
         close()
       }
-      drawPath(pointer, color = colors.ink)
-      drawPath(pointer, color = Color.White, style = Stroke(width = 3f))
+      drawPath(pointer, color = colors.coral)
+      drawPath(pointer, color = colors.border, style = Stroke(width = 4f))
     }
 
-    // Center Spin Orb
     Box(
       modifier = Modifier
         .size(86.dp)
@@ -1082,31 +1195,26 @@ private fun ModernLuckyWheel(
           scaleX = s
           scaleY = s
         }
-        .shadow(10.dp, CircleShape)
         .clip(CircleShape)
-        .background(
-          if (canSpin) {
-            Brush.linearGradient(listOf(colors.primary, colors.amber))
-          } else {
-            Brush.linearGradient(listOf(colors.surfaceElevated, colors.surfaceElevated))
-          }
-        )
-        .border(4.dp, Color.White, CircleShape)
+        .background(if (canSpin) colors.gold else Color(0xFFDAD5C9))
+        .border(3.dp, colors.border, CircleShape)
         .clickable(enabled = canSpin, onClick = onSpinClick),
       contentAlignment = Alignment.Center,
     ) {
       Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
           text = if (isSpinning) "..." else "QUAY",
+          fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
-          fontSize = 17.sp,
-          color = if (canSpin) Color.White else colors.muted,
+          fontSize = 16.sp,
+          color = Color(0xFF232230),
         )
         Text(
-          text = "${candidates.size} nơi",
-          fontWeight = FontWeight.SemiBold,
+          text = "${candidates.size}",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
           fontSize = 10.sp,
-          color = if (canSpin) Color.White.copy(alpha = 0.9f) else colors.muted,
+          color = Color(0xFF232230),
         )
       }
     }
@@ -1114,104 +1222,98 @@ private fun ModernLuckyWheel(
 }
 
 @Composable
-private fun FloatingBottomBar(
+private fun RoundedPixelBottomBar(
   activeTab: BottomNavTab,
   placeCount: Int,
   level: Int,
   onSelectTab: (BottomNavTab) -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   val haptic = LocalHapticFeedback.current
   val items = listOf(
     Triple(BottomNavTab.COMBO, NavIconType.COMBO, "Combo"),
     Triple(BottomNavTab.PLACES, NavIconType.LIST, "Quán($placeCount)"),
     Triple(BottomNavTab.WHEEL, NavIconType.WHEEL, "Bánh xe"),
     Triple(BottomNavTab.PASSPORT, NavIconType.TROPHY, "Lv.$level"),
-    Triple(BottomNavTab.SHEET_CLOUD, NavIconType.CLOUD, "Cloud"),
+    Triple(BottomNavTab.SHEET_CLOUD, NavIconType.CLOUD, "Sheet"),
   )
 
-  Box(
+  Row(
     modifier = Modifier
       .fillMaxWidth()
+      .background(colors.cardBg)
+      .border(2.dp, colors.border)
       .navigationBarsPadding()
-      .padding(horizontal = 14.dp, vertical = 10.dp),
+      .padding(horizontal = 8.dp, vertical = 7.dp),
+    horizontalArrangement = Arrangement.spacedBy(6.dp),
+    verticalAlignment = Alignment.CenterVertically,
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .shadow(12.dp, RoundedCornerShape(26.dp))
-        .clip(RoundedCornerShape(26.dp))
-        .background(colors.surface)
-        .border(1.dp, colors.border, RoundedCornerShape(26.dp))
-        .padding(horizontal = 8.dp, vertical = 6.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      items.forEach { (tab, iconType, label) ->
-        val isCenter = tab == BottomNavTab.WHEEL
-        val selected = activeTab == tab
-        val interactionSource = remember { MutableInteractionSource() }
-        val isPressed by interactionSource.collectIsPressedAsState()
-        val scale by animateFloatAsState(
-          targetValue = when {
-            isPressed -> 0.88f
-            selected -> 1.05f
-            else -> 1f
-          },
-          animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-          label = "floatingNavScale",
-        )
+    items.forEach { (tab, iconType, label) ->
+      val isCenter = tab == BottomNavTab.WHEEL
+      val selected = activeTab == tab
+      val interactionSource = remember { MutableInteractionSource() }
+      val isPressed by interactionSource.collectIsPressedAsState()
+      val pressScale by animateFloatAsState(
+        targetValue = when {
+          isPressed -> 0.90f
+          selected -> 1.03f
+          else -> 1f
+        },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "roundedNavScale",
+      )
 
-        val tint = when {
-          isCenter -> Color.White
-          selected -> colors.primary
-          else -> colors.muted
-        }
+      val bg = when {
+        isCenter && selected -> colors.gold
+        isCenter -> colors.gold.copy(alpha = 0.72f)
+        selected -> colors.teal.copy(alpha = 0.35f)
+        else -> colors.surface
+      }
+      val fg = if (isCenter) Color(0xFF232230) else colors.ink
+      val tabShape = RoundedCornerShape(12.dp)
 
-        Column(
-          modifier = Modifier
-            .weight(if (isCenter) 1.15f else 1f)
-            .graphicsLayer {
-              scaleX = scale
-              scaleY = scale
-            }
-            .clip(RoundedCornerShape(18.dp))
-            .then(
-              if (isCenter) {
-                Modifier
-                  .background(
-                    Brush.linearGradient(
-                      if (selected) listOf(colors.primary, colors.amber)
-                      else listOf(colors.primary.copy(alpha = 0.78f), colors.amber.copy(alpha = 0.78f))
-                    ),
-                    RoundedCornerShape(18.dp),
-                  )
-                  .padding(vertical = 8.dp)
-              } else {
-                Modifier
-                  .background(
-                    if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
-                    RoundedCornerShape(16.dp),
-                  )
-                  .padding(vertical = 7.dp)
-              }
+      Box(
+        modifier = Modifier
+          .weight(if (isCenter) 1.22f else 1f)
+          .height(if (isCenter) 52.dp else 46.dp)
+          .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+          }
+          .drawBehind {
+            val offset = if (selected) 2.5.dp.toPx() else 1.5.dp.toPx()
+            val rPx = 12.dp.toPx()
+            drawRoundRect(
+              color = colors.border,
+              topLeft = Offset(offset, offset),
+              size = size,
+              cornerRadius = CornerRadius(rPx, rPx),
             )
-            .clickable(
-              interactionSource = interactionSource,
-              indication = null,
-            ) {
-              haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-              onSelectTab(tab)
-            },
+          }
+          .clip(tabShape)
+          .background(bg, tabShape)
+          .border(if (selected) 2.dp else 1.5.dp, colors.border, tabShape)
+          .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+          ) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onSelectTab(tab)
+          }
+          .padding(horizontal = 2.dp, vertical = 3.dp),
+        contentAlignment = Alignment.Center,
+      ) {
+        Column(
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(3.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-          NavVectorIcon(type = iconType, tint = tint)
+          NavVectorIcon(type = iconType, tint = fg)
           Text(
             text = label,
-            fontSize = 10.sp,
-            fontWeight = if (selected || isCenter) FontWeight.Bold else FontWeight.Medium,
-            color = tint,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = if (selected || isCenter) FontWeight.ExtraBold else FontWeight.SemiBold,
+            fontSize = if (isCenter) 10.sp else 9.sp,
+            color = fg,
             maxLines = 1,
             softWrap = false,
           )
@@ -1222,7 +1324,7 @@ private fun FloatingBottomBar(
 }
 
 @Composable
-private fun WinnerPopupCard(
+private fun EatOrSkipPopup(
   candidate: WheelCandidate,
   activeQuest: String?,
   onCompleteQuest: () -> Unit,
@@ -1231,8 +1333,8 @@ private fun WinnerPopupCard(
   onShare: () -> Unit,
   onOpenUrl: (String) -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
-  val kindLabel = if (candidate.place.category == PlaceCategory.HANGOUT) "Nước & Đi chơi" else "Quán ăn"
+  val colors = LocalPixelColors.current
+  val kindLabel = if (candidate.place.category == PlaceCategory.HANGOUT) "Nước & Chơi" else "Quán ăn"
   val distanceLabel = if (candidate.distanceKm >= 0.0) {
     String.format(java.util.Locale.US, " • %.2f km", candidate.distanceKm)
   } else {
@@ -1259,9 +1361,9 @@ private fun WinnerPopupCard(
   }
 
   val burstParticles = remember(candidate.place.id) {
-    List(20) { idx ->
-      val angle = (idx * 18.0) * Math.PI / 180.0
-      Triple(cos(angle).toFloat(), sin(angle).toFloat(), ModernWheelPalette[idx % ModernWheelPalette.size])
+    List(18) { idx ->
+      val angle = (idx * 20.0) * Math.PI / 180.0
+      Triple(cos(angle).toFloat(), sin(angle).toFloat(), WheelSliceColors[idx % WheelSliceColors.size])
     }
   }
 
@@ -1279,66 +1381,68 @@ private fun WinnerPopupCard(
       if (t < 0.98f) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val dist = t * (size.minDimension * 0.68f)
+        val dist = t * (size.minDimension * 0.65f)
         val alpha = (1f - t).coerceIn(0f, 1f)
         burstParticles.forEach { (dx, dy, col) ->
-          drawCircle(
+          drawRoundRect(
             color = col.copy(alpha = alpha),
-            radius = 6f,
-            center = Offset(cx + dx * dist, cy + dy * dist),
+            topLeft = Offset(cx + dx * dist - 5f, cy + dy * dist - 5f),
+            size = Size(10f, 10f),
+            cornerRadius = CornerRadius(3f, 3f),
           )
         }
       }
     }
 
-    BentoCard(
+    PixelPanel(
       modifier = Modifier.fillMaxWidth(),
-      backgroundColor = colors.surface,
-      elevation = 14.dp,
-      contentPadding = PaddingValues(18.dp),
+      backgroundColor = colors.cardBg,
+      cornerRadius = 16.dp,
+      contentPadding = PaddingValues(16.dp),
     ) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(colors.gold, RoundedCornerShape(10.dp))
+            .border(2.dp, colors.border, RoundedCornerShape(10.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+          contentAlignment = Alignment.Center,
         ) {
-          Box(
-            modifier = Modifier
-              .clip(BentoPillShape)
-              .background(colors.mint.copy(alpha = 0.16f))
-              .padding(horizontal = 10.dp, vertical = 4.dp),
-          ) {
-            Text(
-              text = "$kindLabel$distanceLabel",
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Bold,
-              color = colors.mint,
-            )
-          }
           Text(
-            text = "CHỐT ĐƠN ★",
-            fontSize = 11.sp,
+            text = "★ CHỐT QUÁN NÀY NHÉ! ★",
+            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
-            color = colors.amber,
+            fontSize = 11.sp,
+            color = Color(0xFF232230),
           )
         }
-
+        Text(
+          text = "$kindLabel$distanceLabel",
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          fontSize = 11.sp,
+          color = colors.teal,
+        )
         Text(
           text = candidate.place.name,
+          fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
-          fontSize = 20.sp,
+          fontSize = 18.sp,
           color = colors.ink,
         )
         Text(
-          text = candidate.place.address,
-          fontSize = 13.sp,
-          color = colors.muted,
+          text = "Địa chỉ: ${candidate.place.address}",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 12.sp,
+          color = colors.ink,
         )
         candidate.place.notes?.let { notes ->
           Text(
             text = notes,
-            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
             color = colors.muted,
           )
         }
@@ -1351,15 +1455,14 @@ private fun WinnerPopupCard(
             } else {
               "https://www.tiktok.com/search?q=${Uri.encode("${candidate.place.name} ${candidate.place.address}")}"
             }
-            BentoChip(
-              label = if (isHttpUrl) "Xem Review ↗" else "Tìm Review ↗",
+            PixelChip(
+              label = if (isHttpUrl) "Link Review ↗" else "Tìm Review ↗",
               selected = true,
-              selectedColor = colors.amber,
-              selectedTextColor = Color(0xFF18181B),
+              selectedColor = colors.gold.copy(alpha = 0.65f),
               onClick = { onOpenUrl(targetUrl) },
             )
           }
-          BentoChip(
+          PixelChip(
             label = "Chia sẻ ↗",
             selected = false,
             onClick = onShare,
@@ -1367,12 +1470,12 @@ private fun WinnerPopupCard(
         }
 
         activeQuest?.let { quest ->
-          Box(
-            modifier = Modifier
-              .fillMaxWidth()
-              .clip(RoundedCornerShape(14.dp))
-              .background(colors.surfaceElevated)
-              .padding(12.dp),
+          PixelPanel(
+            modifier = Modifier.fillMaxWidth(),
+            backgroundColor = colors.surface,
+            shadowOffset = 2.dp,
+            cornerRadius = 10.dp,
+            contentPadding = PaddingValues(8.dp),
           ) {
             Row(
               modifier = Modifier.fillMaxWidth(),
@@ -1382,45 +1485,47 @@ private fun WinnerPopupCard(
               Column(modifier = Modifier.weight(1f)) {
                 Text(
                   text = "MINI QUEST (+20 XP)",
+                  fontFamily = FontFamily.Monospace,
                   fontWeight = FontWeight.ExtraBold,
                   fontSize = 10.sp,
-                  color = colors.amber,
+                  color = colors.gold,
                 )
                 Text(
                   text = quest,
-                  fontSize = 12.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontSize = 11.sp,
                   color = colors.ink,
                 )
               }
-              Spacer(modifier = Modifier.width(8.dp))
-              BentoChip(
+              Spacer(modifier = Modifier.width(6.dp))
+              PixelChip(
                 label = "Xong!",
                 selected = true,
-                selectedColor = colors.mint,
-                selectedTextColor = Color.White,
+                selectedColor = colors.teal.copy(alpha = 0.4f),
                 onClick = onCompleteQuest,
               )
             }
           }
         }
 
+        Spacer(modifier = Modifier.height(4.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          BentoButton(
-            text = "Quay lại",
+          PixelButton(
+            text = "KHÔNG ĂN",
             onClick = onSkip,
-            containerColor = colors.surfaceElevated,
-            contentColor = colors.ink,
             modifier = Modifier.weight(1f),
+            containerColor = colors.surface,
+            contentColor = colors.ink,
           )
-          BentoButton(
-            text = "Đi ngay ↗",
+          PixelButton(
+            text = "ĂN (CHỈ ĐƯỜNG)",
             onClick = onEat,
-            containerColor = colors.mint,
+            modifier = Modifier.weight(1f),
+            containerColor = colors.teal,
             contentColor = Color.White,
-            modifier = Modifier.weight(1.2f),
           )
         }
       }
@@ -1430,22 +1535,22 @@ private fun WinnerPopupCard(
 
 @Composable
 private fun ReactionOverlay(type: ReactionType) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   val progress = remember { Animatable(0f) }
   LaunchedEffect(type) {
     progress.snapTo(0f)
     progress.animateTo(
       targetValue = 1f,
-      animationSpec = tween(durationMillis = if (type == ReactionType.CELEBRATE) 750 else 550),
+      animationSpec = tween(durationMillis = if (type == ReactionType.CELEBRATE) 800 else 600),
     )
   }
 
   val particles = remember(type) {
-    List(28) { idx ->
+    List(26) { idx ->
       Triple(
         (idx * 37 % 100) / 100f,
         0.1f + (idx * 19 % 50) / 100f,
-        ModernWheelPalette[idx % ModernWheelPalette.size],
+        WheelSliceColors[idx % WheelSliceColors.size],
       )
     }
   }
@@ -1462,36 +1567,41 @@ private fun ReactionOverlay(type: ReactionType) {
         particles.forEach { (xFrac, speed, color) ->
           val x = xFrac * size.width
           val y = ((t * (1.2f + speed)) % 1.1f) * size.height
-          val particleColor = if (type == ReactionType.CELEBRATE) color else colors.sky
-          drawCircle(
+          val particleColor = if (type == ReactionType.CELEBRATE) color else colors.blue
+          val sz = if (type == ReactionType.CELEBRATE) 14f else 10f
+          drawRoundRect(
             color = particleColor,
-            radius = if (type == ReactionType.CELEBRATE) 7f else 5f,
-            center = Offset(x, y),
+            topLeft = Offset(x, y),
+            size = Size(sz, if (type == ReactionType.CELEBRATE) sz else sz * 1.8f),
+            cornerRadius = CornerRadius(3f, 3f),
           )
         }
       }
 
-      BentoCard(
-        backgroundColor = if (type == ReactionType.CELEBRATE) colors.amber else colors.surface,
-        contentPadding = PaddingValues(20.dp),
+      PixelPanel(
+        backgroundColor = if (type == ReactionType.CELEBRATE) colors.gold else colors.cardBg,
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(18.dp),
       ) {
-        val textInk = if (type == ReactionType.CELEBRATE) Color(0xFF18181B) else colors.ink
+        val textInk = if (type == ReactionType.CELEBRATE) Color(0xFF232230) else colors.ink
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
           Text(
-            text = if (type == ReactionType.CELEBRATE) "CHỐT KÈO THÀNH CÔNG!" else "HẸN LẦN SAU!",
+            text = if (type == ReactionType.CELEBRATE) "CHÚC MỪNG!" else "TIẾC QUÁ...",
+            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 18.sp,
+            fontSize = 20.sp,
             color = textInk,
           )
           Spacer(modifier = Modifier.height(4.dp))
           Text(
             text = if (type == ReactionType.CELEBRATE) {
-              "Đang mở Google Maps dẫn đường..."
+              "Đang mở Google Maps đi ăn thôi! 🎉"
             } else {
-              "Quay tiếp để tìm chỗ ưng ý hơn nhé!"
+              "Quay lại chọn quán khác nào! 😢"
             },
-            fontSize = 13.sp,
-            color = textInk.copy(alpha = 0.85f),
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            color = textInk,
           )
         }
       }
@@ -1507,79 +1617,87 @@ private fun ComboTabView(
   onOpenMaps: (Place) -> Unit,
   onShareCombo: () -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   Column(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    BentoCard(
+    PixelPanel(
       modifier = Modifier.fillMaxWidth(),
-      backgroundColor = colors.indigo,
-      borderColor = colors.indigo,
+      backgroundColor = colors.purple,
+      shadowOffset = 3.dp,
+      contentPadding = PaddingValues(12.dp),
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-          text = "Combo Lịch Trình 3 Điểm",
+          text = "COMBO LỊCH TRÌNH 3 MÓN",
+          fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
-          fontSize = 17.sp,
+          fontSize = 14.sp,
           color = Color.White,
         )
         Text(
-          text = "Tự động ghép chuỗi Ăn → Uống → Đi chơi gần nhau (< 3 km)",
-          fontSize = 12.sp,
-          color = Color.White.copy(alpha = 0.88f),
+          text = "Chuỗi Ăn → Uống → Đi chơi gần nhau (<3 km)",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
+          color = Color.White.copy(alpha = 0.9f),
         )
       }
     }
 
     if (stops.isEmpty()) {
-      BentoCard(modifier = Modifier.fillMaxWidth()) {
+      PixelPanel(modifier = Modifier.fillMaxWidth(), backgroundColor = colors.cardBg) {
         Text(
-          text = "Bấm Quay Combo bên dưới để tạo lịch trình ngẫu nhiên!",
-          fontSize = 13.sp,
-          color = colors.muted,
+          text = "Bấm QUAY LẠI COMBO để tạo lịch trình ngẫu nhiên!",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 12.sp,
+          color = colors.ink,
         )
       }
     } else {
       stops.forEachIndexed { idx, stop ->
-        BentoCard(
+        PixelPanel(
           modifier = Modifier.fillMaxWidth(),
-          contentPadding = PaddingValues(14.dp),
+          backgroundColor = colors.surface,
+          shadowOffset = 2.dp,
+          contentPadding = PaddingValues(10.dp),
         ) {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
-              text = stop.stepLabel.uppercase(),
+              text = stop.stepLabel,
+              fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.ExtraBold,
               fontSize = 11.sp,
-              color = colors.indigo,
+              color = colors.teal,
             )
             Text(
               text = stop.candidate.place.name,
+              fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.Bold,
-              fontSize = 16.sp,
+              fontSize = 14.sp,
               color = colors.ink,
             )
             Text(
               text = stop.candidate.place.address,
-              fontSize = 12.sp,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 11.sp,
               color = colors.muted,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              BentoChip(
+              PixelChip(
                 label = "Đổi bước này",
                 selected = false,
                 onClick = { onRerollStep(idx) },
               )
-              BentoChip(
+              PixelChip(
                 label = "Chỉ đường ↗",
                 selected = true,
-                selectedColor = colors.mint,
-                selectedTextColor = Color.White,
+                selectedColor = colors.teal.copy(alpha = 0.35f),
                 onClick = { onOpenMaps(stop.candidate.place) },
               )
             }
@@ -1590,21 +1708,21 @@ private fun ComboTabView(
 
     Row(
       modifier = Modifier.fillMaxWidth(),
-      horizontalArrangement = Arrangement.spacedBy(10.dp),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       if (stops.isNotEmpty()) {
-        BentoButton(
-          text = "Chia sẻ ↗",
+        PixelButton(
+          text = "CHIA SẺ ↗",
           onClick = onShareCombo,
-          containerColor = colors.sky,
+          containerColor = colors.blue,
+          contentColor = Color.White,
           modifier = Modifier.weight(1f),
         )
       }
-      BentoButton(
-        text = "Quay lại Combo",
+      PixelButton(
+        text = "QUAY LẠI COMBO",
         onClick = onSpinCombo,
-        containerColor = colors.indigo,
-        modifier = Modifier.weight(1.3f),
+        modifier = Modifier.weight(1.2f),
       )
     }
   }
@@ -1623,7 +1741,7 @@ private fun PlacesTabView(
   onDelete: (String) -> Unit,
   onAddPlace: () -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   val query = searchQuery.trim().lowercase()
   val shownPlaces = allPlaces
     .filter { categoryFilter == null || it.category == categoryFilter }
@@ -1637,8 +1755,8 @@ private fun PlacesTabView(
   Column(
     modifier = Modifier
       .fillMaxSize()
-      .padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalArrangement = Arrangement.spacedBy(10.dp),
+      .padding(horizontal = 16.dp, vertical = 10.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Row(
       modifier = Modifier.fillMaxWidth(),
@@ -1646,131 +1764,115 @@ private fun PlacesTabView(
       verticalAlignment = Alignment.CenterVertically,
     ) {
       Text(
-        text = "Địa điểm (${shownPlaces.size}/${allPlaces.size})",
+        text = "DANH SÁCH (${shownPlaces.size}/${allPlaces.size})",
+        fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.ExtraBold,
-        fontSize = 18.sp,
+        fontSize = 15.sp,
         color = colors.ink,
       )
-      BentoChip(
+      PixelChip(
         label = "+ Thêm mới",
         selected = true,
-        selectedColor = colors.primary,
-        selectedTextColor = Color.White,
+        selectedColor = colors.gold,
         onClick = onAddPlace,
       )
     }
-
     OutlinedTextField(
       value = searchQuery,
       onValueChange = onSearchChange,
       label = { Text("Tìm tên quán, hoạt động, địa chỉ...") },
       singleLine = true,
-      shape = RoundedCornerShape(14.dp),
+      shape = RoundedCornerShape(12.dp),
       modifier = Modifier.fillMaxWidth(),
     )
-
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      BentoChip(
+      PixelChip(
         label = "Tất cả",
         selected = categoryFilter == null,
         onClick = { onCategoryFilterChange(null) },
       )
-      BentoChip(
-        label = "Ăn uống",
+      PixelChip(
+        label = "Quán ăn",
         selected = categoryFilter == PlaceCategory.FOOD,
-        selectedColor = colors.primary,
-        selectedTextColor = Color.White,
         onClick = { onCategoryFilterChange(PlaceCategory.FOOD) },
       )
-      BentoChip(
-        label = "Nước & Chơi",
+      PixelChip(
+        label = "Nước / Chơi",
         selected = categoryFilter == PlaceCategory.HANGOUT,
-        selectedColor = colors.indigo,
-        selectedTextColor = Color.White,
         onClick = { onCategoryFilterChange(PlaceCategory.HANGOUT) },
       )
     }
-
     LazyColumn(
       modifier = Modifier.fillMaxSize(),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-      contentPadding = PaddingValues(bottom = 16.dp),
+      verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
       items(shownPlaces, key = { it.id }) { place ->
         val isVisited = place.notes.orEmpty().contains("Đã đến", ignoreCase = true)
         val isBanned = place.id in excludedIds
-        val kind = if (place.category == PlaceCategory.HANGOUT) "Nước & Chơi" else "Ăn uống"
-        BentoCard(
+        val kind = if (place.category == PlaceCategory.HANGOUT) "Nước/Chơi" else "Quán ăn"
+        PixelPanel(
           modifier = Modifier.fillMaxWidth(),
-          elevation = 2.dp,
-          contentPadding = PaddingValues(14.dp),
+          backgroundColor = colors.surface,
+          shadowOffset = 2.dp,
+          contentPadding = PaddingValues(10.dp),
         ) {
-          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.SpaceBetween,
-              verticalAlignment = Alignment.CenterVertically,
-            ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = place.name,
+                text = "${place.name} ($kind)",
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 15.sp,
                 color = colors.ink,
-                modifier = Modifier.weight(1f),
               )
               Text(
-                text = kind,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.primary,
-              )
-            }
-            Text(
-              text = place.address,
-              fontSize = 12.sp,
-              color = colors.muted,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            place.notes?.let { notes ->
-              Text(
-                text = notes,
+                text = place.address,
+                fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = colors.muted,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
+              place.notes?.let { notes ->
+                Text(
+                  text = notes,
+                  fontFamily = FontFamily.Monospace,
+                  fontSize = 10.sp,
+                  color = colors.muted,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
             }
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalAlignment = Alignment.CenterVertically,
+            Spacer(modifier = Modifier.width(6.dp))
+            Column(
+              horizontalAlignment = Alignment.End,
+              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              BentoChip(
+              PixelChip(
                 label = if (isVisited) "Đã đến ✓" else "Chưa đi",
                 selected = isVisited,
-                selectedColor = colors.mint,
-                selectedTextColor = Color.White,
-                fontSize = 11.sp,
+                selectedColor = colors.teal.copy(alpha = 0.35f),
                 onClick = { onToggleVisited(place, isVisited) },
               )
-              BentoChip(
+              PixelChip(
                 label = if (isBanned) "Đã ẩn ✕" else "Ẩn hôm nay",
                 selected = isBanned,
-                selectedColor = colors.danger,
-                selectedTextColor = Color.White,
-                fontSize = 11.sp,
+                selectedColor = colors.coral.copy(alpha = 0.35f),
                 onClick = { onToggleBan(place.id) },
               )
-              Spacer(modifier = Modifier.weight(1f))
               Text(
-                text = "Xóa",
-                fontSize = 12.sp,
+                text = "XÓA",
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                color = colors.danger,
+                fontSize = 11.sp,
+                color = colors.coral,
                 modifier = Modifier
                   .clickable { onDelete(place.id) }
-                  .padding(horizontal = 6.dp, vertical = 4.dp),
+                  .padding(horizontal = 6.dp, vertical = 2.dp),
               )
             }
           }
@@ -1788,7 +1890,7 @@ private fun PassportTabView(
   comboCount: Int,
   onOpenMaps: (Place) -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   val visited = allPlaces.filter { it.notes.orEmpty().contains("Đã đến", ignoreCase = true) }
   val fiveStars = visited.filter { it.notes.orEmpty().contains("5/5★") }
   val level = 1 + questXp / 100
@@ -1796,75 +1898,93 @@ private fun PassportTabView(
     level >= 5 -> "Huyền thoại ẩm thực"
     level >= 3 -> "Thổ địa sành sỏi"
     level >= 2 -> "Nhà thám hiểm"
-    else -> "Tân binh J1IT"
+    else -> "Tân binh Pixel"
   }
   val badges = buildList {
-    if (visited.isNotEmpty()) add("Khởi hành (${visited.size} nơi)")
-    if (fiveStars.isNotEmpty()) add("Gu sành ăn (${fiveStars.size} quán 5★)")
-    if (questsDone >= 3) add("Thợ săn Quest ($questsDone)")
-    if (comboCount >= 1) add("Bậc thầy Combo ($comboCount)")
+    if (visited.isNotEmpty()) add("🏅 Khởi hành (${visited.size} nơi)")
+    if (fiveStars.isNotEmpty()) add("⭐ Gu sành ăn (${fiveStars.size} quán 5★)")
+    if (questsDone >= 3) add("🎲 Thợ săn Quest ($questsDone)")
+    if (comboCount >= 1) add("🗺️ Bậc thầy Combo ($comboCount)")
   }
 
   Column(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 16.dp, vertical = 8.dp),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
+      .padding(horizontal = 16.dp, vertical = 12.dp),
+    verticalArrangement = Arrangement.spacedBy(10.dp),
   ) {
-    BentoCard(
+    PixelPanel(
       modifier = Modifier.fillMaxWidth(),
-      backgroundColor = colors.amber,
-      borderColor = colors.amber,
+      backgroundColor = colors.gold,
+      shadowOffset = 3.dp,
+      contentPadding = PaddingValues(12.dp),
     ) {
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(
-          text = "Hộ chiếu Khám Phá • Level $level",
+          text = "HỘ CHIẾU PIXEL • Lv.$level",
+          fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
-          fontSize = 17.sp,
-          color = Color(0xFF18181B),
+          fontSize = 15.sp,
+          color = Color(0xFF232230),
         )
         Text(
           text = "Danh hiệu: $rankTitle",
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 13.sp,
-          color = Color(0xFF18181B).copy(alpha = 0.85f),
+          fontFamily = FontFamily.Monospace,
+          fontWeight = FontWeight.Bold,
+          fontSize = 12.sp,
+          color = Color(0xFF232230),
         )
       }
     }
 
-    BentoCard(modifier = Modifier.fillMaxWidth()) {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BentoProgressBar(progress = (questXp % 100) / 100f)
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.surface,
+      shadowOffset = 2.dp,
+      contentPadding = PaddingValues(10.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PixelProgressBar(
+          progress = (questXp % 100) / 100f,
+          fillColor = colors.teal,
+        )
         Text(
           text = "XP: $questXp (${questXp % 100}/100 lên cấp) • Quest xong: $questsDone",
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Medium,
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
           color = colors.ink,
         )
         Text(
           text = "Đã khám phá: ${visited.size}/${allPlaces.size} địa điểm",
-          fontSize = 12.sp,
+          fontFamily = FontFamily.Monospace,
+          fontSize = 11.sp,
           color = colors.muted,
         )
       }
     }
 
     if (badges.isNotEmpty()) {
-      BentoCard(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      PixelPanel(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = colors.cardBg,
+        shadowOffset = 2.dp,
+        contentPadding = PaddingValues(10.dp),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
           Text(
-            text = "Huy hiệu đã mở khóa",
-            fontWeight = FontWeight.Bold,
-            fontSize = 13.sp,
+            text = "HUY HIỆU ĐÃ MỞ KHÓA:",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 11.sp,
             color = colors.ink,
           )
-          badges.forEach { badge ->
+          badges.forEach { b ->
             Text(
-              text = "★ $badge",
-              fontSize = 12.sp,
-              fontWeight = FontWeight.SemiBold,
-              color = colors.mint,
+              text = b,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 11.sp,
+              color = colors.teal,
             )
           }
         }
@@ -1872,24 +1992,26 @@ private fun PassportTabView(
     }
 
     Text(
-      text = "Nhật ký đã đến (${visited.size})",
-      fontWeight = FontWeight.Bold,
-      fontSize = 15.sp,
+      text = "NHẬT KÝ ĐÃ ĐẾN (${visited.size}):",
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 12.sp,
       color = colors.ink,
     )
-
     if (visited.isEmpty()) {
       Text(
         text = "Chưa có địa điểm nào được xác nhận \"Đã đến\".",
-        fontSize = 12.sp,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
         color = colors.muted,
       )
     } else {
       visited.forEach { place ->
-        BentoCard(
+        PixelPanel(
           modifier = Modifier.fillMaxWidth(),
-          elevation = 2.dp,
-          contentPadding = PaddingValues(14.dp),
+          backgroundColor = colors.surface,
+          shadowOffset = 1.dp,
+          contentPadding = PaddingValues(10.dp),
         ) {
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1899,23 +2021,24 @@ private fun PassportTabView(
             Column(modifier = Modifier.weight(1f)) {
               Text(
                 text = place.name,
+                fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
+                fontSize = 12.sp,
                 color = colors.ink,
               )
               place.notes?.let { n ->
                 Text(
                   text = n,
-                  fontSize = 11.sp,
+                  fontFamily = FontFamily.Monospace,
+                  fontSize = 10.sp,
                   color = colors.muted,
                   maxLines = 2,
                   overflow = TextOverflow.Ellipsis,
                 )
               }
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            BentoChip(
-              label = "Đi lại ↗",
+            PixelChip(
+              label = "Đi lại",
               selected = false,
               onClick = { onOpenMaps(place) },
             )
@@ -1943,7 +2066,7 @@ private fun SheetCloudTabView(
   onRestoreCloud: () -> Unit,
   onSignOut: () -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   var sheetName by remember { mutableStateOf("") }
   var sheetUrl by remember(currentUrl) { mutableStateOf(currentUrl) }
 
@@ -1951,40 +2074,40 @@ private fun SheetCloudTabView(
     modifier = Modifier
       .fillMaxSize()
       .verticalScroll(rememberScrollState())
-      .padding(horizontal = 16.dp, vertical = 8.dp),
+      .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    BentoCard(modifier = Modifier.fillMaxWidth()) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.cardBg,
+      shadowOffset = 2.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "Bộ Google Sheet (${profiles.size})",
+          text = "BỘ GOOGLE SHEET (${profiles.size})",
+          fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
-          fontSize = 15.sp,
+          fontSize = 13.sp,
           color = colors.ink,
         )
         profiles.forEach { profile ->
           Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
           ) {
-            BentoChip(
+            PixelChip(
               label = profile.name,
               selected = profile.url == currentUrl,
-              selectedColor = colors.mint,
-              selectedTextColor = Color.White,
               onClick = { onSelectProfile(profile) },
               modifier = Modifier.weight(1f),
             )
             if (profiles.size > 1) {
-              Text(
-                text = "Xóa",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = colors.danger,
-                modifier = Modifier
-                  .clickable { onDeleteProfile(profile.id) }
-                  .padding(horizontal = 6.dp),
+              PixelChip(
+                label = "Xóa",
+                selected = false,
+                onClick = { onDeleteProfile(profile.id) },
               )
             }
           }
@@ -1994,7 +2117,7 @@ private fun SheetCloudTabView(
           onValueChange = { sheetName = it },
           label = { Text("Tên gợi nhớ (vd: Nha Trang, Cafe)") },
           singleLine = true,
-          shape = RoundedCornerShape(14.dp),
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
@@ -2002,76 +2125,92 @@ private fun SheetCloudTabView(
           onValueChange = { sheetUrl = it },
           label = { Text("Link Google Sheet") },
           maxLines = 2,
-          shape = RoundedCornerShape(14.dp),
+          shape = RoundedCornerShape(12.dp),
           modifier = Modifier.fillMaxWidth(),
         )
-        BentoButton(
-          text = if (isImportingSheet) "Đang nạp Sheet..." else "Lưu & Nạp Sheet",
+        PixelButton(
+          text = if (isImportingSheet) "ĐANG TẢI SHEET..." else "LƯU & NẠP SHEET",
           enabled = sheetUrl.isNotBlank() && !isImportingSheet,
           onClick = { onAddAndImport(sheetName, sheetUrl) },
-          containerColor = colors.mint,
+          containerColor = colors.teal,
+          contentColor = Color.White,
           modifier = Modifier.fillMaxWidth(),
         )
       }
     }
 
-    BentoCard(modifier = Modifier.fillMaxWidth()) {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.surface,
+      shadowOffset = 2.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-          text = "Google Account & Cloud Backup",
+          text = "GOOGLE ACCOUNT & CLOUD BACKUP",
+          fontFamily = FontFamily.Monospace,
           fontWeight = FontWeight.ExtraBold,
-          fontSize = 15.sp,
-          color = colors.sky,
+          fontSize = 13.sp,
+          color = colors.blue,
         )
         if (user == null) {
           Text(
-            text = "Đăng nhập Google để sao lưu $placeCount địa điểm lên Google Drive Cloud.",
-            fontSize = 12.sp,
-            color = colors.muted,
+            text = "Đăng nhập Google để sao lưu $placeCount quán lên Drive Cloud.",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.ink,
           )
-          BentoButton(
-            text = "Đăng nhập bằng Google",
+          PixelButton(
+            text = "ĐĂNG NHẬP GOOGLE",
             onClick = onGoogleSignIn,
-            containerColor = colors.sky,
             modifier = Modifier.fillMaxWidth(),
           )
         } else {
           Text(
-            text = user.displayName,
+            text = "Tài khoản: ${user.displayName}",
+            fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.Bold,
-            fontSize = 14.sp,
+            fontSize = 12.sp,
             color = colors.ink,
           )
           user.email?.let {
-            Text(text = it, fontSize = 12.sp, color = colors.muted)
+            Text(
+              text = it,
+              fontFamily = FontFamily.Monospace,
+              fontSize = 10.sp,
+              color = colors.muted,
+            )
           }
-          BentoButton(
-            text = if (isCloudBusy) "Đang xử lý..." else "Tải lên Cloud ($placeCount)",
+          PixelButton(
+            text = if (isCloudBusy) "ĐANG XỬ LÝ..." else "TẢI LÊN CLOUD ($placeCount)",
             onClick = onUploadCloud,
             enabled = !isCloudBusy,
-            containerColor = colors.mint,
+            containerColor = colors.teal,
+            contentColor = Color.White,
             modifier = Modifier.fillMaxWidth(),
           )
-          BentoButton(
-            text = "Khôi phục từ Cloud",
+          PixelButton(
+            text = "KHÔI PHỤC TỪ CLOUD",
             onClick = onRestoreCloud,
             enabled = !isCloudBusy,
-            containerColor = colors.surfaceElevated,
+            containerColor = colors.cardBg,
             contentColor = colors.ink,
             modifier = Modifier.fillMaxWidth(),
           )
-          BentoButton(
-            text = "Đăng xuất",
+          PixelButton(
+            text = "ĐĂNG XUẤT",
             onClick = onSignOut,
-            containerColor = colors.danger,
+            containerColor = colors.coral,
+            contentColor = Color.White,
             modifier = Modifier.fillMaxWidth(),
           )
         }
         authMessage?.let { msg ->
           Text(
             text = msg,
-            fontSize = 12.sp,
-            color = colors.mint,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            color = colors.teal,
           )
         }
       }
@@ -2080,24 +2219,25 @@ private fun SheetCloudTabView(
 }
 
 @Composable
-private fun RatePlaceModal(
+private fun RatePlaceDialog(
   place: Place,
   onDismiss: () -> Unit,
   onSave: (Int, String) -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   var stars by remember { mutableIntStateOf(5) }
   var comment by remember { mutableStateOf("") }
 
-  BentoModal(
-    title = "Đánh giá địa điểm",
-    accentColor = colors.amber,
+  PixelDialogWindow(
+    title = "ĐÁNH GIÁ QUÁN",
+    headerColor = colors.gold,
     onDismiss = onDismiss,
   ) {
     Text(
       text = place.name,
-      fontWeight = FontWeight.Bold,
-      fontSize = 15.sp,
+      fontFamily = FontFamily.Monospace,
+      fontWeight = FontWeight.ExtraBold,
+      fontSize = 14.sp,
       color = colors.ink,
     )
     Row(
@@ -2105,11 +2245,9 @@ private fun RatePlaceModal(
       horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
       (1..5).forEach { value ->
-        BentoChip(
+        PixelChip(
           label = "${value}★",
           selected = value <= stars,
-          selectedColor = colors.amber,
-          selectedTextColor = Color(0xFF18181B),
           onClick = { stars = value },
           modifier = Modifier.weight(1f),
         )
@@ -2120,37 +2258,38 @@ private fun RatePlaceModal(
       onValueChange = { comment = it },
       label = { Text("Nhận xét ngắn (tùy chọn)") },
       singleLine = true,
-      shape = RoundedCornerShape(14.dp),
+      shape = RoundedCornerShape(12.dp),
       modifier = Modifier.fillMaxWidth(),
     )
     Row(
       modifier = Modifier.fillMaxWidth(),
       horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      BentoButton(
-        text = "Hủy",
+      PixelButton(
+        text = "HỦY",
         onClick = onDismiss,
-        containerColor = colors.surfaceElevated,
+        containerColor = colors.surface,
         contentColor = colors.ink,
         modifier = Modifier.weight(1f),
       )
-      BentoButton(
-        text = "Lưu (+15 XP)",
+      PixelButton(
+        text = "LƯU (+15 XP)",
         onClick = { onSave(stars, comment) },
-        containerColor = colors.mint,
-        modifier = Modifier.weight(1.2f),
+        containerColor = colors.teal,
+        contentColor = Color.White,
+        modifier = Modifier.weight(1f),
       )
     }
   }
 }
 
 @Composable
-private fun AddPlaceModal(
+private fun AddPlaceManualDialog(
   isGoogleSignedIn: Boolean,
   onDismiss: () -> Unit,
   onAdd: (String, String, PlaceCategory, String?, String?, List<String>, Boolean) -> Unit,
 ) {
-  val colors = LocalJ1itColors.current
+  val colors = LocalPixelColors.current
   var name by remember { mutableStateOf("") }
   var address by remember { mutableStateOf("") }
   var dish by remember { mutableStateOf("") }
@@ -2161,9 +2300,10 @@ private fun AddPlaceModal(
 
   val presetTags = listOf("Đi chơi", "Trong nhà", "Ngoài trời", "Nhóm bạn", "Hẹn hò", "Tối/Đêm")
 
-  BentoModal(
-    title = "Thêm địa điểm mới",
-    accentColor = colors.primary,
+  PixelDialogWindow(
+    title = "THÊM ĐỊA ĐIỂM / HOẠT ĐỘNG",
+    headerColor = colors.teal,
+    headerTextColor = Color.White,
     onDismiss = onDismiss,
   ) {
     Column(
@@ -2177,7 +2317,7 @@ private fun AddPlaceModal(
         onValueChange = { name = it },
         label = { Text("Tên quán / hoạt động *") },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
       )
       OutlinedTextField(
@@ -2185,23 +2325,19 @@ private fun AddPlaceModal(
         onValueChange = { address = it },
         label = { Text("Địa chỉ *") },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
       )
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BentoChip(
-          label = "Ăn uống",
+        PixelChip(
+          label = "Quán ăn",
           selected = category == PlaceCategory.FOOD,
-          selectedColor = colors.primary,
-          selectedTextColor = Color.White,
           onClick = { category = PlaceCategory.FOOD },
           modifier = Modifier.weight(1f),
         )
-        BentoChip(
-          label = "Nước & Chơi",
+        PixelChip(
+          label = "Nước / Đi chơi",
           selected = category == PlaceCategory.HANGOUT,
-          selectedColor = colors.indigo,
-          selectedTextColor = Color.White,
           onClick = { category = PlaceCategory.HANGOUT },
           modifier = Modifier.weight(1f),
         )
@@ -2214,11 +2350,9 @@ private fun AddPlaceModal(
       ) {
         presetTags.forEach { tag ->
           val active = tag in selectedTags
-          BentoChip(
+          PixelChip(
             label = "#$tag",
             selected = active,
-            selectedColor = colors.amber,
-            selectedTextColor = Color(0xFF18181B),
             onClick = {
               selectedTags = if (active) selectedTags - tag else selectedTags + tag
             },
@@ -2230,7 +2364,7 @@ private fun AddPlaceModal(
         onValueChange = { dish = it },
         label = { Text("Món / hoạt động / ghi chú (tùy chọn)") },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
       )
       OutlinedTextField(
@@ -2238,24 +2372,24 @@ private fun AddPlaceModal(
         onValueChange = { reviewUrl = it },
         label = { Text("Link review TikTok/FB (tùy chọn)") },
         singleLine = true,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
       )
-      BentoChip(
-        label = if (syncToSheet) "Ghi thêm vào Google Sheet ✓" else "Ghi thêm vào Google Sheet",
+      PixelChip(
+        label = if (syncToSheet) "Ghi vào Google Sheet ✓" else "Ghi thêm vào Google Sheet",
         selected = syncToSheet,
-        selectedColor = colors.mint,
-        selectedTextColor = Color.White,
         onClick = {
           if (isGoogleSignedIn) {
             syncToSheet = !syncToSheet
           }
         },
+        selectedColor = PixelPalette.Teal.copy(alpha = 0.35f),
       )
       if (!isGoogleSignedIn) {
         Text(
-          text = "(Đăng nhập Google ở tab Cloud để bật ghi ngược vào Sheet)",
-          fontSize = 11.sp,
+          text = "(Đăng nhập Google ở tab Sheet để bật ghi ngược vào Sheet)",
+          fontFamily = FontFamily.Monospace,
+          fontSize = 10.sp,
           color = colors.muted,
         )
       }
@@ -2263,15 +2397,15 @@ private fun AddPlaceModal(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        BentoButton(
-          text = "Hủy",
+        PixelButton(
+          text = "HỦY",
           onClick = onDismiss,
-          containerColor = colors.surfaceElevated,
+          containerColor = colors.surface,
           contentColor = colors.ink,
           modifier = Modifier.weight(1f),
         )
-        BentoButton(
-          text = "Lưu",
+        PixelButton(
+          text = "LƯU",
           enabled = name.isNotBlank() && address.isNotBlank(),
           onClick = {
             onAdd(name, address, category, reviewUrl, dish, selectedTags.toList(), syncToSheet)
