@@ -172,6 +172,13 @@ private fun WheelScreenContent(
   var localAlert by remember { mutableStateOf<String?>(null) }
   var activeReaction by remember { mutableStateOf<ReactionType?>(null) }
   var pendingEatPlace by remember { mutableStateOf<Place?>(null) }
+  var catEventCounter by remember { mutableIntStateOf(0) }
+  var latestCatEvent by remember { mutableStateOf<CatEvent?>(null) }
+
+  fun triggerCat(type: CatEventType) {
+    catEventCounter++
+    latestCatEvent = CatEvent(id = catEventCounter, type = type)
+  }
 
   val locationPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -337,8 +344,11 @@ private fun WheelScreenContent(
         level = 1 + uiState.questXp / 100,
         onSelectTab = { tab ->
           activeTab = tab
-          if (tab == BottomNavTab.COMBO && uiState.comboTour.isEmpty()) {
-            viewModel.spinComboTour()
+          if (tab == BottomNavTab.COMBO) {
+            triggerCat(CatEventType.COMBO)
+            if (uiState.comboTour.isEmpty()) {
+              viewModel.spinComboTour()
+            }
           }
         },
       )
@@ -470,45 +480,6 @@ private fun WheelScreenContent(
                 },
               )
 
-              // Cute compact Pixel Pet companion bar below the wheel
-              PixelPanel(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .clickable { activeTab = BottomNavTab.PASSPORT },
-                backgroundColor = colors.surface,
-                shadowOffset = 2.dp,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-              ) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  PixelPetSprite(
-                    petType = uiState.petType,
-                    feedCount = uiState.petFeedCount,
-                    modifier = Modifier.size(36.dp),
-                  )
-                  Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                      text = petSpeechLine(uiState.petType, uiState.candidates.size),
-                      fontFamily = FontFamily.Monospace,
-                      fontWeight = FontWeight.Bold,
-                      fontSize = 11.sp,
-                      color = colors.ink,
-                      maxLines = 1,
-                      overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                      text = "Bánh Pet: ${uiState.petSnacks} • Chạm để chăm Pet ↗",
-                      fontFamily = FontFamily.Monospace,
-                      fontSize = 10.sp,
-                      color = colors.teal,
-                    )
-                  }
-                }
-              }
-
               if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
                 PixelPanel(backgroundColor = colors.cardBg) {
                   Column(
@@ -535,6 +506,8 @@ private fun WheelScreenContent(
                   }
                 }
               }
+
+              Spacer(modifier = Modifier.height(64.dp))
             }
           }
 
@@ -584,7 +557,10 @@ private fun WheelScreenContent(
               petFeedCount = uiState.petFeedCount,
               petType = uiState.petType,
               districtMastery = uiState.districtMastery,
-              onFeedPet = viewModel::feedPixelPet,
+              onFeedPet = {
+                viewModel.feedPixelPet()
+                triggerCat(CatEventType.FED)
+              },
               onCyclePet = viewModel::cyclePetType,
               onOpenMaps = { place ->
                 val err = openGoogleMapsDirections(context, place)
@@ -613,6 +589,13 @@ private fun WheelScreenContent(
           }
         }
       }
+
+      InteractiveBlackCatOverlay(
+        isWheelSpinning = uiState.isSpinning,
+        catEvent = latestCatEvent,
+        onCatTapOpenPassport = { activeTab = BottomNavTab.PASSPORT },
+        modifier = Modifier.align(Alignment.BottomCenter),
+      )
     }
   }
 
@@ -627,15 +610,20 @@ private fun WheelScreenContent(
       EatOrSkipPopup(
         candidate = result,
         activeQuest = uiState.activeQuest,
-        onCompleteQuest = viewModel::completeActiveQuest,
+        onCompleteQuest = {
+          viewModel.completeActiveQuest()
+          triggerCat(CatEventType.QUEST_DONE)
+        },
         onSkip = {
           haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
           SoundFeedback.playDisappointed(uiState.soundEnabled)
+          triggerCat(CatEventType.SKIP)
           activeReaction = ReactionType.DISAPPOINTED
         },
         onEat = {
           haptic.performHapticFeedback(HapticFeedbackType.LongPress)
           SoundFeedback.playCelebrate(uiState.soundEnabled)
+          triggerCat(CatEventType.EAT)
           viewModel.onOpenedMapsForPlace(result.place)
           pendingEatPlace = result.place
           activeReaction = ReactionType.CELEBRATE
