@@ -507,7 +507,7 @@ private fun WheelScreenContent(
                 }
               }
 
-              Spacer(modifier = Modifier.height(64.dp))
+              Spacer(modifier = Modifier.height(128.dp))
             }
           }
 
@@ -2114,12 +2114,8 @@ private fun PassportTabView(
       }
     }
 
-    // Pixel Pet Companion Sanctuary
-    val petName = when (petType % 3) {
-      1 -> "Slime Xanh"
-      2 -> "Cún Con"
-      else -> "Mèo Béo"
-    }
+    // Black Cat Pixel Companion Sanctuary
+    val petName = "Mèo Đen"
     val petStage = when {
       petFeedCount >= 15 -> 3
       petFeedCount >= 5 -> 2
@@ -2144,10 +2140,9 @@ private fun PassportTabView(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-          PixelPetSprite(
-            petType = petType,
+          BlackCatAvatar(
             feedCount = petFeedCount,
-            modifier = Modifier.size(60.dp),
+            modifier = Modifier.size(68.dp),
           )
           Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(

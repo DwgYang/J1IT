@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.imageResource
@@ -84,33 +85,47 @@ data class CatEvent(
   val type: CatEventType,
 )
 
-private val IdleFrames = listOf(
+private val IdleRawFrames = listOf(
   R.drawable.cat_idle_0, R.drawable.cat_idle_1, R.drawable.cat_idle_2,
   R.drawable.cat_idle_3, R.drawable.cat_idle_4, R.drawable.cat_idle_5,
 )
-private val WalkFrames = listOf(
+// Natural breathing cycle followed by an occasional blink
+private val IdleSequence = listOf(0, 1, 2, 1, 0, 1, 2, 1, 0, 3, 4, 5)
+
+private val WalkRawFrames = listOf(
   R.drawable.cat_walk_0, R.drawable.cat_walk_1, R.drawable.cat_walk_2, R.drawable.cat_walk_3,
   R.drawable.cat_walk_4, R.drawable.cat_walk_5, R.drawable.cat_walk_6, R.drawable.cat_walk_7,
 )
-private val CheerFrames = listOf(
+private val WalkSequence = listOf(0, 1, 2, 3, 4, 5, 6, 7)
+
+private val CheerRawFrames = listOf(
   R.drawable.cat_cheer_0, R.drawable.cat_cheer_1, R.drawable.cat_cheer_2, R.drawable.cat_cheer_3,
 )
-private val JumpFrames = listOf(
+private val CheerSequence = listOf(0, 1, 2, 1, 2, 3, 2, 1)
+
+private val JumpRawFrames = listOf(
   R.drawable.cat_jump_0, R.drawable.cat_jump_1, R.drawable.cat_jump_2, R.drawable.cat_jump_3,
   R.drawable.cat_jump_4, R.drawable.cat_jump_5, R.drawable.cat_jump_6, R.drawable.cat_jump_7,
 )
-private val SadFrames = listOf(
+private val JumpSequence = listOf(0, 1, 2, 3, 4, 5, 6, 7)
+
+private val SadRawFrames = listOf(
   R.drawable.cat_sad_0, R.drawable.cat_sad_1, R.drawable.cat_sad_2, R.drawable.cat_sad_3,
   R.drawable.cat_sad_4, R.drawable.cat_sad_5, R.drawable.cat_sad_6, R.drawable.cat_sad_7,
 )
-private val PetFrames = listOf(
+private val SadSequence = listOf(0, 1, 2, 3, 4, 5, 6, 7, 6, 7)
+
+private val PetRawFrames = listOf(
   R.drawable.cat_pet_0, R.drawable.cat_pet_1, R.drawable.cat_pet_2, R.drawable.cat_pet_3,
   R.drawable.cat_pet_4, R.drawable.cat_pet_5, R.drawable.cat_pet_6, R.drawable.cat_pet_7,
 )
-private val SleepFrames = listOf(
+private val PetSequence = listOf(0, 1, 2, 3, 4, 5, 6, 7, 6, 7)
+
+private val SleepRawFrames = listOf(
   R.drawable.cat_sleep_0, R.drawable.cat_sleep_1, R.drawable.cat_sleep_2, R.drawable.cat_sleep_3,
   R.drawable.cat_sleep_4, R.drawable.cat_sleep_5, R.drawable.cat_sleep_6, R.drawable.cat_sleep_7,
 )
+private val SleepSequence = listOf(0, 1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1)
 
 private val PetQuips = listOf(
   "Meow~ Vuốt nữa đi!",
@@ -119,6 +134,41 @@ private val PetQuips = listOf(
   "Gừ gừ... thích quá ♥",
   "Đi ăn nhớ gọi tui nha!",
 )
+
+@Composable
+fun BlackCatAvatar(
+  feedCount: Int,
+  modifier: Modifier = Modifier,
+) {
+  val res = LocalContext.current.resources
+  val bitmaps = remember(res) {
+    IdleRawFrames.map { id -> ImageBitmap.imageResource(res, id) }
+  }
+  var step by remember { mutableIntStateOf(0) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      delay(175L)
+      step = (step + 1) % IdleSequence.size
+    }
+  }
+  val frame = bitmaps[IdleSequence[step]]
+  Box(modifier = modifier, contentAlignment = Alignment.Center) {
+    Image(
+      bitmap = frame,
+      contentDescription = "Mèo Đen",
+      contentScale = ContentScale.Fit,
+      filterQuality = FilterQuality.None,
+      modifier = Modifier.fillMaxSize(),
+    )
+    if (feedCount >= 15) {
+      Text(
+        text = "👑",
+        fontSize = 14.sp,
+        modifier = Modifier.align(Alignment.TopCenter),
+      )
+    }
+  }
+}
 
 @Composable
 fun InteractiveBlackCatOverlay(
@@ -130,34 +180,47 @@ fun InteractiveBlackCatOverlay(
   val colors = LocalPixelColors.current
   val haptic = LocalHapticFeedback.current
   val density = LocalDensity.current
+  val res = LocalContext.current.resources
+
+  // Preload all 50 frames once in memory so transitions are 100% lag-free
+  val bitmapBank = remember(res) {
+    mapOf(
+      CatMood.IDLE to IdleRawFrames.map { ImageBitmap.imageResource(res, it) },
+      CatMood.WALK to WalkRawFrames.map { ImageBitmap.imageResource(res, it) },
+      CatMood.CHEER to CheerRawFrames.map { ImageBitmap.imageResource(res, it) },
+      CatMood.JUMP to JumpRawFrames.map { ImageBitmap.imageResource(res, it) },
+      CatMood.SAD to SadRawFrames.map { ImageBitmap.imageResource(res, it) },
+      CatMood.PET to PetRawFrames.map { ImageBitmap.imageResource(res, it) },
+      CatMood.SLEEP to SleepRawFrames.map { ImageBitmap.imageResource(res, it) },
+    )
+  }
 
   var mood by remember { mutableStateOf(CatMood.IDLE) }
   var facingRight by remember { mutableStateOf(true) }
   var bubbleText by remember { mutableStateOf<String?>(null) }
   var petTapTrigger by remember { mutableIntStateOf(0) }
-  var frameIdx by remember { mutableIntStateOf(0) }
+  var seqStep by remember { mutableIntStateOf(0) }
 
-  val xFraction = remember { Animatable(0.14f) }
+  val xFraction = remember { Animatable(0.10f) }
 
-  // Frame ticker
+  // Smooth frame ticker tuned per mood
   LaunchedEffect(mood) {
-    frameIdx = 0
+    seqStep = 0
     val delayMs = when (mood) {
-      CatMood.WALK -> 115L
-      CatMood.JUMP -> 105L
-      CatMood.CHEER -> 150L
-      CatMood.PET -> 140L
-      CatMood.SAD -> 170L
-      CatMood.SLEEP -> 240L
-      CatMood.IDLE -> 220L
+      CatMood.WALK -> 95L
+      CatMood.JUMP -> 95L
+      CatMood.CHEER -> 125L
+      CatMood.PET -> 130L
+      CatMood.SAD -> 145L
+      CatMood.SLEEP -> 190L
+      CatMood.IDLE -> 175L
     }
     while (true) {
       delay(delayMs)
-      frameIdx++
+      seqStep++
     }
   }
 
-  // React to wheel spinning
   LaunchedEffect(isWheelSpinning) {
     if (isWheelSpinning) {
       mood = CatMood.CHEER
@@ -168,14 +231,13 @@ fun InteractiveBlackCatOverlay(
     }
   }
 
-  // React to app events (EAT, SKIP, QUEST, FED, COMBO)
   LaunchedEffect(catEvent?.id) {
     val ev = catEvent ?: return@LaunchedEffect
     when (ev.type) {
       CatEventType.EAT -> {
         mood = CatMood.JUMP
         bubbleText = "Yay! Đi ăn thôi! 🎉"
-        delay(2600L)
+        delay(2400L)
       }
       CatEventType.SKIP -> {
         mood = CatMood.SAD
@@ -204,7 +266,6 @@ fun InteractiveBlackCatOverlay(
     }
   }
 
-  // React to user tapping / petting the cat directly
   LaunchedEffect(petTapTrigger) {
     if (petTapTrigger > 0 && !isWheelSpinning) {
       mood = CatMood.PET
@@ -217,20 +278,20 @@ fun InteractiveBlackCatOverlay(
     }
   }
 
-  // Autonomous roaming AI when idle
+  // Natural autonomous roaming AI
   LaunchedEffect(Unit) {
     while (true) {
-      delay(Random.nextLong(2400L, 4200L))
+      delay(Random.nextLong(2600L, 4400L))
       if (isWheelSpinning) continue
       if (mood == CatMood.IDLE || mood == CatMood.SLEEP) {
         val roll = Random.nextFloat()
         if (roll < 0.65f) {
-          val target = Random.nextFloat() * 0.72f + 0.08f
+          val target = Random.nextFloat() * 0.62f + 0.06f
           val dist = abs(target - xFraction.value)
-          if (dist > 0.05f) {
+          if (dist > 0.06f) {
             facingRight = target >= xFraction.value
             mood = CatMood.WALK
-            val duration = (dist * 4500f).toInt().coerceIn(900, 3200)
+            val duration = (dist * 4600f).toInt().coerceIn(950, 3100)
             xFraction.animateTo(
               targetValue = target,
               animationSpec = tween(durationMillis = duration, easing = LinearEasing),
@@ -239,25 +300,37 @@ fun InteractiveBlackCatOverlay(
           }
         } else if (roll < 0.85f && mood == CatMood.IDLE) {
           mood = CatMood.SLEEP
-          delay(3500L)
+          delay(3800L)
           if (mood == CatMood.SLEEP) mood = CatMood.IDLE
         }
       }
     }
   }
 
-  val activeFrames = when (mood) {
-    CatMood.IDLE -> IdleFrames
-    CatMood.WALK -> WalkFrames
-    CatMood.CHEER -> CheerFrames
-    CatMood.JUMP -> JumpFrames
-    CatMood.SAD -> SadFrames
-    CatMood.PET -> PetFrames
-    CatMood.SLEEP -> SleepFrames
+  val sequence = when (mood) {
+    CatMood.IDLE -> IdleSequence
+    CatMood.WALK -> WalkSequence
+    CatMood.CHEER -> CheerSequence
+    CatMood.JUMP -> JumpSequence
+    CatMood.SAD -> SadSequence
+    CatMood.PET -> PetSequence
+    CatMood.SLEEP -> SleepSequence
   }
-  val resId = activeFrames[frameIdx % activeFrames.size]
+  val frameIndex = sequence[seqStep % sequence.size]
+  val frames = bitmapBank[mood] ?: bitmapBank.getValue(CatMood.IDLE)
+  val activeBitmap = frames[frameIndex.coerceIn(0, frames.lastIndex)]
 
-  // Weather/fx animation for rain & hearts
+  // Gentle vertical arc during JUMP apex frames
+  val jumpArcPx = if (mood == CatMood.JUMP) {
+    when (frameIndex) {
+      2, 4 -> -14f
+      3 -> -24f
+      else -> 0f
+    }
+  } else {
+    0f
+  }
+
   val fxTransition = rememberInfiniteTransition(label = "catFx")
   val fxPhase by fxTransition.animateFloat(
     initialValue = 0f,
@@ -269,13 +342,15 @@ fun InteractiveBlackCatOverlay(
     label = "catFxPhase",
   )
 
+  // Doubled cat size: 128.dp
+  val catSizeDp = 128.dp
+
   BoxWithConstraints(
     modifier = modifier
       .fillMaxWidth()
-      .height(106.dp),
+      .height(170.dp),
     contentAlignment = Alignment.BottomStart,
   ) {
-    val catSizeDp = 64.dp
     val maxWidthPx = with(density) { (maxWidth - catSizeDp).toPx().coerceAtLeast(0f) }
     val offsetX = (xFraction.value * maxWidthPx).roundToInt()
 
@@ -291,18 +366,18 @@ fun InteractiveBlackCatOverlay(
         bubbleText?.let { text ->
           Box(
             modifier = Modifier
-              .widthIn(max = 185.dp)
+              .widthIn(max = 200.dp)
               .padding(bottom = 2.dp)
-              .clip(RoundedCornerShape(8.dp))
+              .clip(RoundedCornerShape(10.dp))
               .background(colors.surface)
-              .border(1.5.dp, colors.border, RoundedCornerShape(8.dp))
-              .padding(horizontal = 7.dp, vertical = 3.dp),
+              .border(1.5.dp, colors.border, RoundedCornerShape(10.dp))
+              .padding(horizontal = 8.dp, vertical = 4.dp),
           ) {
             Text(
               text = text,
               fontFamily = FontFamily.Monospace,
               fontWeight = FontWeight.Bold,
-              fontSize = 9.sp,
+              fontSize = 10.sp,
               color = colors.ink,
               maxLines = 2,
               overflow = TextOverflow.Ellipsis,
@@ -328,77 +403,72 @@ fun InteractiveBlackCatOverlay(
           },
         contentAlignment = Alignment.BottomCenter,
       ) {
-        // Rain cloud + falling drops when SAD
         if (mood == CatMood.SAD) {
           Canvas(modifier = Modifier.fillMaxSize()) {
-            // Little dark rain cloud on top
             drawRoundRect(
               color = Color(0xFF64748B),
-              topLeft = Offset(size.width * 0.22f, 2f),
-              size = Size(size.width * 0.56f, 11f),
+              topLeft = Offset(size.width * 0.22f, 4f),
+              size = Size(size.width * 0.56f, 16f),
             )
-            // 5 falling raindrops
-            for (i in 0 until 5) {
-              val rx = size.width * (0.20f + i * 0.15f)
-              val ry = 14f + ((fxPhase + i * 0.23f) % 1f) * (size.height - 18f)
+            for (i in 0 until 6) {
+              val rx = size.width * (0.18f + i * 0.13f)
+              val ry = 22f + ((fxPhase + i * 0.21f) % 1f) * (size.height - 28f)
               drawLine(
                 color = Color(0xFF38BDF8),
                 start = Offset(rx, ry),
-                end = Offset(rx - 2f, ry + 7f),
-                strokeWidth = 2.2f,
+                end = Offset(rx - 3f, ry + 11f),
+                strokeWidth = 3f,
               )
             }
           }
         }
 
-        // Floating hearts when PET or JUMP
         if (mood == CatMood.PET || mood == CatMood.JUMP) {
           Canvas(modifier = Modifier.fillMaxSize()) {
-            val hy = size.height * 0.35f - fxPhase * 22f
+            val hy = size.height * 0.28f - fxPhase * 34f
             val alpha = (1f - fxPhase).coerceIn(0f, 1f)
-            val hx = size.width * 0.72f
+            val hx = size.width * 0.74f
             drawCircle(
               color = PixelPalette.Coral.copy(alpha = alpha),
-              radius = 4f,
+              radius = 5.5f,
               center = Offset(hx, hy),
             )
             drawCircle(
               color = PixelPalette.Coral.copy(alpha = alpha),
-              radius = 4f,
-              center = Offset(hx + 6f, hy),
+              radius = 5.5f,
+              center = Offset(hx + 8f, hy),
             )
             drawRect(
               color = PixelPalette.Coral.copy(alpha = alpha),
               topLeft = Offset(hx - 1f, hy),
-              size = Size(8f, 6f),
+              size = Size(10f, 8f),
             )
           }
         }
 
-        // Zzz when SLEEP
         if (mood == CatMood.SLEEP) {
           Text(
             text = if (fxPhase < 0.5f) "zZ" else "Zz",
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.ExtraBold,
-            fontSize = 11.sp,
+            fontSize = 14.sp,
             color = colors.blue,
             modifier = Modifier
               .align(Alignment.TopEnd)
-              .padding(top = 4.dp, end = 4.dp),
+              .padding(top = 8.dp, end = 8.dp),
           )
         }
 
-        val bitmap = ImageBitmap.imageResource(id = resId)
         Image(
-          bitmap = bitmap,
-          contentDescription = "Mèo đen Pixel",
+          bitmap = activeBitmap,
+          contentDescription = "Mèo Đen Pixel",
           contentScale = ContentScale.Fit,
           filterQuality = FilterQuality.None,
           modifier = Modifier
             .size(catSizeDp)
             .graphicsLayer {
               scaleX = if (facingRight) 1f else -1f
+              translationY = jumpArcPx
             },
         )
       }
