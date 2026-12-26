@@ -34,6 +34,9 @@ object AuthPrefs {
   private const val KEY_REMINDER_ENABLED = "reminder_enabled"
   private const val KEY_STREAK_DAYS = "streak_days"
   private const val KEY_LAST_ACTIVE_DAY = "last_active_day"
+  private const val KEY_PET_SNACKS = "pet_snacks"
+  private const val KEY_PET_FED = "pet_fed"
+  private const val KEY_PET_TYPE = "pet_type"
   const val DEFAULT_BACKEND_URL = "http://10.0.2.2:8080"
 
   fun getUser(context: Context): SignedInUser? {
@@ -187,6 +190,47 @@ object AuthPrefs {
   fun getStreakDays(context: Context): Int =
     context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
       .getInt(KEY_STREAK_DAYS, 0)
+
+  fun getPetSnacks(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_PET_SNACKS, 2)
+
+  fun addPetSnacks(context: Context, delta: Int): Int {
+    val next = (getPetSnacks(context) + delta).coerceAtLeast(0)
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putInt(KEY_PET_SNACKS, next)
+      .apply()
+    return next
+  }
+
+  fun getPetFeedCount(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_PET_FED, 0)
+
+  fun feedPet(context: Context): Pair<Int, Int> {
+    val snacks = getPetSnacks(context)
+    if (snacks <= 0) return snacks to getPetFeedCount(context)
+    val nextSnacks = snacks - 1
+    val nextFed = getPetFeedCount(context) + 1
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putInt(KEY_PET_SNACKS, nextSnacks)
+      .putInt(KEY_PET_FED, nextFed)
+      .apply()
+    return nextSnacks to nextFed
+  }
+
+  fun getPetType(context: Context): Int =
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .getInt(KEY_PET_TYPE, 0)
+
+  fun setPetType(context: Context, typeIndex: Int) {
+    context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+      .edit()
+      .putInt(KEY_PET_TYPE, typeIndex.coerceIn(0, 2))
+      .apply()
+  }
 
   fun clear(context: Context) {
     val sheet = getSheetUrl(context)

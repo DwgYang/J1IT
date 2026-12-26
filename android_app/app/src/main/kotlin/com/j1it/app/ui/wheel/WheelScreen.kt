@@ -470,6 +470,45 @@ private fun WheelScreenContent(
                 },
               )
 
+              // Cute compact Pixel Pet companion bar below the wheel
+              PixelPanel(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable { activeTab = BottomNavTab.PASSPORT },
+                backgroundColor = colors.surface,
+                shadowOffset = 2.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                  PixelPetSprite(
+                    petType = uiState.petType,
+                    feedCount = uiState.petFeedCount,
+                    modifier = Modifier.size(36.dp),
+                  )
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = petSpeechLine(uiState.petType, uiState.candidates.size),
+                      fontFamily = FontFamily.Monospace,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 11.sp,
+                      color = colors.ink,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = "Bánh Pet: ${uiState.petSnacks} • Chạm để chăm Pet ↗",
+                      fontFamily = FontFamily.Monospace,
+                      fontSize = 10.sp,
+                      color = colors.teal,
+                    )
+                  }
+                }
+              }
+
               if (uiState.candidates.isEmpty() && !uiState.isImportingSheet) {
                 PixelPanel(backgroundColor = colors.cardBg) {
                   Column(
@@ -541,6 +580,12 @@ private fun WheelScreenContent(
               comboCount = uiState.comboCount,
               streakDays = uiState.streakDays,
               recentSpins = uiState.recentSpins,
+              petSnacks = uiState.petSnacks,
+              petFeedCount = uiState.petFeedCount,
+              petType = uiState.petType,
+              districtMastery = uiState.districtMastery,
+              onFeedPet = viewModel::feedPixelPet,
+              onCyclePet = viewModel::cyclePetType,
               onOpenMaps = { place ->
                 val err = openGoogleMapsDirections(context, place)
                 if (err != null) localAlert = err
@@ -1966,6 +2011,12 @@ private fun PassportTabView(
   comboCount: Int,
   streakDays: Int,
   recentSpins: List<Place>,
+  petSnacks: Int,
+  petFeedCount: Int,
+  petType: Int,
+  districtMastery: List<DistrictProgress>,
+  onFeedPet: () -> Unit,
+  onCyclePet: () -> Unit,
   onOpenMaps: (Place) -> Unit,
 ) {
   val colors = LocalPixelColors.current
@@ -2068,6 +2119,142 @@ private fun PassportTabView(
                 label = "${sp.name} ↗",
                 selected = false,
                 onClick = { onOpenMaps(sp) },
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Pixel Pet Companion Sanctuary
+    val petName = when (petType % 3) {
+      1 -> "Slime Xanh"
+      2 -> "Cún Con"
+      else -> "Mèo Béo"
+    }
+    val petStage = when {
+      petFeedCount >= 15 -> 3
+      petFeedCount >= 5 -> 2
+      else -> 1
+    }
+    val nextEvoTarget = when {
+      petFeedCount >= 15 -> 15
+      petFeedCount >= 5 -> 15
+      else -> 5
+    }
+    val evoProgress = (petFeedCount.toFloat() / nextEvoTarget.toFloat()).coerceIn(0f, 1f)
+
+    PixelPanel(
+      modifier = Modifier.fillMaxWidth(),
+      backgroundColor = colors.cardBg,
+      shadowOffset = 3.dp,
+      contentPadding = PaddingValues(12.dp),
+    ) {
+      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          PixelPetSprite(
+            petType = petType,
+            feedCount = petFeedCount,
+            modifier = Modifier.size(60.dp),
+          )
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+              text = "$petName • Cấp $petStage/3",
+              fontFamily = FontFamily.Monospace,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 13.sp,
+              color = colors.ink,
+            )
+            PixelProgressBar(
+              progress = evoProgress,
+              fillColor = colors.orange,
+              height = 10.dp,
+            )
+            Text(
+              text = "Đã ăn: $petFeedCount bánh • Đang có: $petSnacks 🍪",
+              fontFamily = FontFamily.Monospace,
+              fontSize = 10.sp,
+              color = colors.muted,
+            )
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          PixelButton(
+            text = "CHO ĂN (-1 🍪)",
+            enabled = petSnacks > 0,
+            onClick = onFeedPet,
+            containerColor = colors.teal,
+            contentColor = Color.White,
+            modifier = Modifier.weight(1.3f),
+          )
+          PixelButton(
+            text = "ĐỔI PET",
+            onClick = onCyclePet,
+            containerColor = colors.surface,
+            contentColor = colors.ink,
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+
+    // District Mastery RPG Map
+    if (districtMastery.isNotEmpty()) {
+      PixelPanel(
+        modifier = Modifier.fillMaxWidth(),
+        backgroundColor = colors.surface,
+        shadowOffset = 2.dp,
+        contentPadding = PaddingValues(12.dp),
+      ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          Text(
+            text = "BẢN ĐỒ CHINH PHỤC KHU VỰC (${districtMastery.size})",
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = 12.sp,
+            color = colors.ink,
+          )
+          districtMastery.forEach { area ->
+            val ratio = if (area.totalCount > 0) {
+              area.visitedCount.toFloat() / area.totalCount.toFloat()
+            } else {
+              0f
+            }
+            val conquered = area.visitedCount >= area.totalCount && area.totalCount > 0
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = area.areaName,
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 11.sp,
+                  color = if (conquered) colors.teal else colors.ink,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f),
+                )
+                Text(
+                  text = if (conquered) "${area.visitedCount}/${area.totalCount} ✓" else "${area.visitedCount}/${area.totalCount}",
+                  fontFamily = FontFamily.Monospace,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 11.sp,
+                  color = if (conquered) colors.teal else colors.muted,
+                )
+              }
+              PixelProgressBar(
+                progress = ratio,
+                fillColor = if (conquered) colors.gold else colors.teal,
+                height = 8.dp,
               )
             }
           }
@@ -2590,5 +2777,18 @@ private fun shareComboTour(context: Context, stops: List<ComboStop>) {
   }
   runCatching {
     context.startActivity(Intent.createChooser(intent, "Chia sẻ Combo lịch trình"))
+  }
+}
+
+private fun petSpeechLine(petType: Int, candidateCount: Int): String {
+  val name = when (petType % 3) {
+    1 -> "Slime"
+    2 -> "Cún"
+    else -> "Mèo Béo"
+  }
+  return if (candidateCount > 0) {
+    "$name: \"Quay thử 1 trong $candidateCount quán đi chủ nhân!\""
+  } else {
+    "$name: \"Đói quá! Hãy nạp thêm quán nhé~\""
   }
 }

@@ -3,8 +3,12 @@ package com.j1it.app.ui.wheel
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -512,6 +516,131 @@ fun NavVectorIcon(
         if (ch == '1') {
           drawRect(
             color = tint,
+            topLeft = Offset(x * cellW, y * cellH),
+            size = Size(cellW + 0.5f, cellH + 0.5f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun PixelPetSprite(
+  petType: Int,
+  feedCount: Int,
+  modifier: Modifier = Modifier,
+) {
+  val stage = when {
+    feedCount >= 15 -> 3
+    feedCount >= 5 -> 2
+    else -> 1
+  }
+
+  val idleTransition = rememberInfiniteTransition(label = "petIdle")
+  val bobY by idleTransition.animateFloat(
+    initialValue = 0f,
+    targetValue = -3.5f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+      repeatMode = RepeatMode.Reverse,
+    ),
+    label = "petBob",
+  )
+
+  val jumpScale = remember { Animatable(1f) }
+  LaunchedEffect(feedCount) {
+    if (feedCount > 0) {
+      jumpScale.snapTo(1.22f)
+      jumpScale.animateTo(
+        targetValue = 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+      )
+    }
+  }
+
+  val spriteGrid = when (petType % 3) {
+    1 -> listOf( // Slime Xanh
+      "....GGGG....",
+      "....G.G.....",
+      "...BBBBBB...",
+      "..BMMMMMMB..",
+      ".BMLLMMMMMB.",
+      ".BMLMMMMMMB.",
+      "BMMEEMMMMEEB",
+      "BMMEEMMMMEEB",
+      "BMPMMMMMMPMB",
+      "BMMMMMMMMMMB",
+      ".BMMRRRRMMB.",
+      "..BBBBBBBB..",
+    )
+    2 -> listOf( // Cún Con
+      "....GGGG....",
+      "..BB....BB..",
+      ".BMMBBBBMMB.",
+      ".BMBMMMMBMB.",
+      ".BBMMMMMMBB.",
+      ".BMEEMMMMEB.",
+      ".BMMMPPMMMB.",
+      "..BMMMMMMB..",
+      "..BMLLLLMB..",
+      "..BMRRRRMB..",
+      "..BMM..MMB..",
+      "..BB....BB..",
+    )
+    else -> listOf( // Mèo Béo
+      "....GGGG....",
+      ".BB......BB.",
+      "BMMB....BMMB",
+      "BMMBBBBBBMMB",
+      "BMMMMMMMMMMB",
+      "BMEEMMMMEEMB",
+      "BMPMMPPMMPMB",
+      ".BMMLLLLMMB.",
+      ".BMMLLLLMMB.",
+      ".BMMRRRRMMB.",
+      "..BMM..MMB..",
+      "..BB....BB..",
+    )
+  }
+
+  val mainColor = when (petType % 3) {
+    1 -> PixelPalette.Teal
+    2 -> Color(0xFFD99B52)
+    else -> PixelPalette.Orange
+  }
+  val lightColor = when (petType % 3) {
+    1 -> Color(0xFFA7F3D0)
+    2 -> Color(0xFFFFEFC8)
+    else -> Color(0xFFFFF6E5)
+  }
+
+  Canvas(
+    modifier = modifier
+      .size(58.dp)
+      .graphicsLayer {
+        translationY = bobY.dp.toPx()
+        scaleX = jumpScale.value
+        scaleY = jumpScale.value
+      },
+  ) {
+    val cellW = size.width / 12f
+    val cellH = size.height / 12f
+    spriteGrid.forEachIndexed { y, row ->
+      row.forEachIndexed { x, ch ->
+        val color = when (ch) {
+          'B' -> Color(0xFF232230)
+          'M' -> mainColor
+          'L' -> lightColor
+          'E' -> Color(0xFF232230)
+          'P' -> PixelPalette.Coral
+          'G' -> if (stage >= 3) PixelPalette.Gold else Color.Transparent
+          'R' -> if (stage >= 2) PixelPalette.Coral else mainColor
+          else -> Color.Transparent
+        }
+        if (color != Color.Transparent) {
+          drawRect(
+            color = color,
             topLeft = Offset(x * cellW, y * cellH),
             size = Size(cellW + 0.5f, cellH + 0.5f),
           )

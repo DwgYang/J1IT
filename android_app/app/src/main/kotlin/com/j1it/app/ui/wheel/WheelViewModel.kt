@@ -47,6 +47,12 @@ data class ComboStop(
   val candidate: WheelCandidate,
 )
 
+data class DistrictProgress(
+  val areaName: String,
+  val visitedCount: Int,
+  val totalCount: Int,
+)
+
 data class WheelUiState(
   val candidates: List<WheelCandidate> = emptyList(),
   val allPlaces: List<Place> = emptyList(),
@@ -71,6 +77,10 @@ data class WheelUiState(
   val comboCount: Int = 0,
   val streakDays: Int = 0,
   val recentSpins: List<Place> = emptyList(),
+  val petSnacks: Int = 2,
+  val petFeedCount: Int = 0,
+  val petType: Int = 0,
+  val districtMastery: List<DistrictProgress> = emptyList(),
   val userLat: Double = 0.0,
   val userLng: Double = 0.0,
   val hasRealGps: Boolean = false,
@@ -117,6 +127,9 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
         questsDone = AuthPrefs.getQuestsDone(application),
         comboCount = AuthPrefs.getComboCount(application),
         streakDays = AuthPrefs.getStreakDays(application),
+        petSnacks = AuthPrefs.getPetSnacks(application),
+        petFeedCount = AuthPrefs.getPetFeedCount(application),
+        petType = AuthPrefs.getPetType(application),
       )
     }
 
@@ -474,12 +487,14 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
         }
       }.onSuccess {
         val nextXp = AuthPrefs.addQuestXp(ctx, 15)
+        val nextSnacks = AuthPrefs.addPetSnacks(ctx, 2)
         _uiState.update {
           it.copy(
             lastNavigatedPlace = null,
             questXp = nextXp,
+            petSnacks = nextSnacks,
             questsDone = AuthPrefs.getQuestsDone(ctx),
-            statusMessage = "Đã đánh giá \"$name\" ($rating/5★) +15 XP ✓",
+            statusMessage = "Đã đánh giá \"$name\" ($rating/5★) +15 XP, +2 Bánh Pet ✓",
           )
         }
         refreshData()
@@ -528,14 +543,53 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
     val quest = _uiState.value.activeQuest ?: return
     val ctx = getApplication<Application>()
     val nextXp = AuthPrefs.addQuestXp(ctx, 20)
+    val nextSnacks = AuthPrefs.addPetSnacks(ctx, 1)
     _uiState.update {
       it.copy(
         activeQuest = null,
         questXp = nextXp,
+        petSnacks = nextSnacks,
         questsDone = AuthPrefs.getQuestsDone(ctx),
-        statusMessage = "Hoàn thành nhiệm vụ \"$quest\" (+20 XP) ★",
+        statusMessage = "Hoàn thành \"$quest\" (+20 XP, +1 Bánh Pet) ★",
       )
     }
+  }
+
+  fun feedPixelPet() {
+    val ctx = getApplication<Application>()
+    if (_uiState.value.petSnacks <= 0) {
+      _uiState.update {
+        it.copy(statusMessage = "Hết Bánh Pixel rồi! Hãy đi ăn hoặc làm Quest để nhận thêm nhé.")
+      }
+      return
+    }
+    val oldStage = petStageForCount(_uiState.value.petFeedCount)
+    val (snacks, fed) = AuthPrefs.feedPet(ctx)
+    val newStage = petStageForCount(fed)
+    _uiState.update {
+      it.copy(
+        petSnacks = snacks,
+        petFeedCount = fed,
+        statusMessage = if (newStage > oldStage) {
+          "Tuyệt vời! Pet đã tiến hóa lên Cấp $newStage! ★"
+        } else {
+          "Măm măm! Pet rất thích Bánh Pixel (+1 độ thân thiết)"
+        },
+      )
+    }
+  }
+
+  fun cyclePetType() {
+    val ctx = getApplication<Application>()
+    val nextType = (_uiState.value.petType + 1) % 3
+    AuthPrefs.setPetType(ctx, nextType)
+    _uiState.update { it.copy(petType = nextType) }
+  }
+
+  private fun petStageForCount(fed: Int): Int = when {
+    fed >= 15 -> 3
+    fed >= 5 -> 2
+    else -> 1
   }
 
   fun spinComboTour() {
@@ -850,11 +904,17 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
             }
           }
           val tags = collectAvailableTags(all)
-          Triple(filtered, all, tags)
+          val districts = computeDistrictMastery(all)
+          Triple(filtered, all, Pair(tags, districts))
         }
-      }.onSuccess { (candidates, all, tags) ->
+      }.onSuccess { (candidates, all, meta) ->
         _uiState.update {
-          it.copy(candidates = candidates, allPlaces = all, availableTags = tags)
+          it.copy(
+            candidates = candidates,
+            allPlaces = all,
+            availableTags = meta.first,
+            districtMastery = meta.second,
+          )
         }
       }.onFailure { err ->
         _uiState.update { it.copy(errorMessage = formatError(err)) }
@@ -892,6 +952,36 @@ class WheelViewModel(application: Application) : AndroidViewModel(application) {
   private fun isPlayActivity(place: Place): Boolean {
     val text = "${place.name} ${place.notes.orEmpty()}".lowercase()
     return PLAY_KEYWORDS.any { text.contains(it) }
+  }
+
+  private fun computeDistrictMastery(places: List<Place>): List<DistrictProgress> {
+    val grouped = linkedMapOf<String, MutableList<Place>>()
+    places.forEach { place ->
+      val area = extractAreaName(place.address)
+      grouped.getOrPut(area) { mutableListOf() }.add(place)
+    }
+    return grouped.entries
+      .map { (area, list) ->
+        val visited = list.count { it.notes.orEmpty().contains("Đã đến", ignoreCase = true) }
+        DistrictProgress(
+          areaName = area,
+          visitedCount = visited,
+          totalCount = list.size,
+        )
+      }
+      .sortedWith(
+        compareByDescending<DistrictProgress> { it.visitedCount }
+          .thenByDescending { it.totalCount }
+      )
+      .take(12)
+  }
+
+  private fun extractAreaName(address: String): String {
+    val cleaned = address.trim()
+    val commaPart = cleaned.split(",").firstOrNull()?.trim().orEmpty()
+    // Strip leading house numbers like "52", "101A", "12/4" to group by street/area name
+    val withoutNumber = commaPart.replace(Regex("""^\d+[A-Za-z/]*\s+"""), "").trim()
+    return withoutNumber.ifEmpty { commaPart }.ifEmpty { "Khác" }
   }
 
   private fun collectAvailableTags(places: List<Place>): List<String> {
